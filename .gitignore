@@ -12,3 +12,7 @@ __pycache__/
 # PyInstaller build artifacts
 build/
 dist/
+
+# Model weights (too large for GitHub, download separately)
+assets/models/sensevoice-small/model.pt
+assets/models/sensevoice-small/__pycache__/
