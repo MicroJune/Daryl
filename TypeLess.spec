@@ -8,7 +8,7 @@ block_cipher = None
 
 # Collect packages that embed data files or use dynamic imports
 _datas, _binaries, _hiddenimports = [], [], []
-for pkg in ("customtkinter", "funasr", "modelscope", "sounddevice"):
+for pkg in ("customtkinter", "funasr", "modelscope", "sounddevice", "torch", "torchaudio"):
     d, b, h = collect_all(pkg)
     _datas += d
     _binaries += b
@@ -63,7 +63,7 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,  # UPX can corrupt torch binaries
-    console=False,  # no console window
+    console=True,  # TODO: set False after debugging
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

@@ -60,7 +60,9 @@ class ASREngine:
         on_error: Callable[[str], None],
     ) -> None:
         try:
+            LOGGER.info("_load: checking available memory")
             available_memory = available_physical_memory_mb()
+            LOGGER.info("_load: available memory = %d MB", available_memory)
             if 0 < available_memory < MIN_AVAILABLE_MEMORY_MB:
                 raise RuntimeError(
                     "Not enough memory to load the speech model. "
@@ -68,26 +70,32 @@ class ASREngine:
                 )
 
             model_dir = resolve_model_dir()
+            LOGGER.info("_load: model_dir = %s", model_dir)
+
             cache_dir = user_cache_dir() / "modelscope"
             cache_dir.mkdir(parents=True, exist_ok=True)
             os.environ.setdefault("MODELSCOPE_CACHE", str(cache_dir))
             os.environ.setdefault("MODELSCOPE_OFFLINE", "1")
 
+            LOGGER.info("_load: importing torch")
             try:
                 import torch
-
+                LOGGER.info("_load: torch imported, version=%s", torch.__version__)
                 device = "cuda" if torch.cuda.is_available() else "cpu"
-            except ImportError:
+            except ImportError as e:
+                LOGGER.warning("_load: torch import failed (%s), using cpu", e)
                 device = "cpu"
 
+            LOGGER.info("_load: device=%s, importing funasr", device)
             from funasr import AutoModel
+            LOGGER.info("_load: funasr imported, loading model")
 
-            LOGGER.info("Loading speech model from %s on %s", model_dir, device)
             self._model = AutoModel(
                 model=str(model_dir),
                 disable_update=True,
                 device=device,
             )
+            LOGGER.info("_load: model ready")
             on_ready()
         except Exception as exc:
             LOGGER.exception("Failed to load speech model")
