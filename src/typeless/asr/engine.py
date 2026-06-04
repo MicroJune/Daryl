@@ -13,9 +13,11 @@ import numpy as np
 
 from typeless.asr.model_paths import resolve_model_dir
 from typeless.paths import user_cache_dir
+from typeless.platform.windows import available_physical_memory_mb
 
 LOGGER = logging.getLogger(__name__)
 SENSE_TAG_RE = re.compile(r"<\|[^|]+\|>")
+MIN_AVAILABLE_MEMORY_MB = 3_000
 
 
 class ASREngine:
@@ -58,6 +60,13 @@ class ASREngine:
         on_error: Callable[[str], None],
     ) -> None:
         try:
+            available_memory = available_physical_memory_mb()
+            if 0 < available_memory < MIN_AVAILABLE_MEMORY_MB:
+                raise RuntimeError(
+                    "Not enough memory to load the speech model. "
+                    "Close other apps and try again."
+                )
+
             model_dir = resolve_model_dir()
             cache_dir = user_cache_dir() / "modelscope"
             cache_dir.mkdir(parents=True, exist_ok=True)

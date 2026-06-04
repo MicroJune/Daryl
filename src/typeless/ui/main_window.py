@@ -36,11 +36,12 @@ class TypeLessApp(ctk.CTk):
         self._engine = ASREngine()
         self._recorder = AudioRecorder(sample_rate=ASREngine.SAMPLE_RATE)
         self._hotkeys = HotkeyManager(on_trigger=self._on_hotkey_triggered)
-        self._text_target = TextInjectionTarget(hwnd=0)
+        self._text_target = TextInjectionTarget()
+        self._engine_loading = False
 
         self._build_ui()
         self.after(200, self._apply_no_activate)
-        self.after(0, self._load_engine)
+        self.after(0, self._on_app_ready)
 
     def _apply_no_activate(self) -> None:
         hwnds = {self.winfo_id(), self._get_frame_hwnd()}
@@ -53,16 +54,10 @@ class TypeLessApp(ctk.CTk):
         except (ValueError, TypeError):
             return 0
 
-    def _load_engine(self) -> None:
-        self._engine.load_async(
-            on_ready=lambda: self.after(0, self._on_engine_ready),
-            on_error=lambda msg: self.after(0, lambda m=msg: self._on_engine_error(m)),
-        )
-
     def _build_ui(self) -> None:
         self._status_lbl = ctk.CTkLabel(
             self,
-            text="Loading model...",
+            text="Ready to record",
             font=ctk.CTkFont(size=13),
         )
         self._status_lbl.pack(pady=(16, 4))
@@ -85,7 +80,7 @@ class TypeLessApp(ctk.CTk):
             height=40,
             font=ctk.CTkFont(size=13, weight="bold"),
             command=self._toggle_recording,
-            state="disabled",
+            state="normal",
         )
         self._record_btn.pack(pady=(0, 8))
 
@@ -118,18 +113,55 @@ class TypeLessApp(ctk.CTk):
         )
         self._change_btn.pack(side="left")
 
-    def _on_engine_ready(self) -> None:
-        self._set_status("Ready")
-        self._record_btn.configure(state="normal")
+    def _on_app_ready(self) -> None:
         try:
             self._hotkeys.register(self._config.hotkey)
         except Exception as exc:
             LOGGER.exception("Failed to register hotkey")
             self._set_status(f"Hotkey unavailable: {exc}")
 
+    def _own_hwnds(self) -> set[int]:
+        return {h for h in {self.winfo_id(), self._get_frame_hwnd()} if h}
+
+    def _capture_target(self) -> TextInjectionTarget:
+        target = capture_text_target()
+        if target.foreground_hwnd in self._own_hwnds():
+            LOGGER.warning("capture_text_target returned TypeLess own window, ignoring")
+            return TextInjectionTarget()
+        LOGGER.info(
+            "Captured target: foreground_hwnd=%s focus_hwnd=%s",
+            target.foreground_hwnd,
+            target.focus_hwnd,
+        )
+        return target
+
+    def _load_engine_for_recording(self) -> None:
+        if self._engine_loading:
+            return
+
+        self._engine_loading = True
+        self._text_target = self._capture_target()
+        self._set_text("")
+        self._set_status("Preparing speech model...")
+        self._record_btn.configure(state="disabled")
+        self._change_btn.configure(state="disabled")
+        self._engine.load_async(
+            on_ready=lambda: self.after(0, self._on_engine_ready_for_recording),
+            on_error=lambda msg: self.after(0, lambda m=msg: self._on_engine_error(m)),
+        )
+
+    def _on_engine_ready_for_recording(self) -> None:
+        self._engine_loading = False
+        self._change_btn.configure(state="normal")
+        self._record_btn.configure(state="normal")
+        self._start_recording(capture_target=False)
+
     def _on_engine_error(self, msg: str) -> None:
+        self._engine_loading = False
         LOGGER.error("Engine load failed: %s", msg)
-        self._set_status("Model unavailable. Reinstall TypeLess.")
+        self._record_btn.configure(state="normal")
+        self._change_btn.configure(state="normal")
+        self._set_status(msg[:80])
 
     def _start_hotkey_capture(self) -> None:
         self._change_btn.configure(state="disabled")
@@ -160,13 +192,16 @@ class TypeLessApp(ctk.CTk):
         self.after(0, self._toggle_recording)
 
     def _toggle_recording(self) -> None:
-        if not self._recorder.recording:
+        if self._recorder.recording:
+            self._stop_recording()
+        elif self._engine.ready:
             self._start_recording()
         else:
-            self._stop_recording()
+            self._load_engine_for_recording()
 
-    def _start_recording(self) -> None:
-        self._text_target = capture_text_target()
+    def _start_recording(self, capture_target: bool = True) -> None:
+        if capture_target:
+            self._text_target = self._capture_target()
         self._recorder.start()
         self._record_btn.configure(
             text="Stop",
@@ -223,11 +258,17 @@ class TypeLessApp(ctk.CTk):
             self._set_status("(nothing heard)")
 
     def _inject(self, text: str) -> None:
-        if self._text_target.has_window:
+        if not self._text_target.has_window:
+            LOGGER.warning("No valid target window captured, skipping injection")
+            self._set_status("No target – place cursor in another window first")
+            return
+        if self._text_target.focus_hwnd:
+            LOGGER.info("PostMessage to focus_hwnd=%s", self._text_target.focus_hwnd)
+            self._do_inject(text)
+        else:
+            LOGGER.info("Restoring foreground to %s", self._text_target.foreground_hwnd)
             self._text_target.restore()
             self.after(80, lambda: self._do_inject(text))
-        else:
-            self._do_inject(text)
 
     def _do_inject(self, text: str) -> None:
         try:
