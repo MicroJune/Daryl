@@ -1,0 +1,112 @@
+"""FunASR/SenseVoice speech recognition engine."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+import logging
+import os
+import re
+import threading
+from typing import Any
+
+import numpy as np
+
+from typeless.asr.model_paths import resolve_model_dir
+from typeless.paths import user_cache_dir
+
+LOGGER = logging.getLogger(__name__)
+SENSE_TAG_RE = re.compile(r"<\|[^|]+\|>")
+
+
+class ASREngine:
+    """Loads the bundled SenseVoiceSmall model and transcribes audio."""
+
+    SAMPLE_RATE = 16_000
+
+    def __init__(self) -> None:
+        self._model: Any = None
+
+    @property
+    def ready(self) -> bool:
+        return self._model is not None
+
+    def load_async(
+        self,
+        on_ready: Callable[[], None],
+        on_error: Callable[[str], None],
+    ) -> None:
+        threading.Thread(
+            target=self._load,
+            args=(on_ready, on_error),
+            daemon=True,
+        ).start()
+
+    def transcribe_async(
+        self,
+        audio: np.ndarray,
+        on_result: Callable[[str], None],
+    ) -> None:
+        threading.Thread(
+            target=self._transcribe,
+            args=(audio, on_result),
+            daemon=True,
+        ).start()
+
+    def _load(
+        self,
+        on_ready: Callable[[], None],
+        on_error: Callable[[str], None],
+    ) -> None:
+        try:
+            model_dir = resolve_model_dir()
+            cache_dir = user_cache_dir() / "modelscope"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            os.environ.setdefault("MODELSCOPE_CACHE", str(cache_dir))
+            os.environ.setdefault("MODELSCOPE_OFFLINE", "1")
+
+            try:
+                import torch
+
+                device = "cuda" if torch.cuda.is_available() else "cpu"
+            except ImportError:
+                device = "cpu"
+
+            from funasr import AutoModel
+
+            LOGGER.info("Loading speech model from %s on %s", model_dir, device)
+            self._model = AutoModel(
+                model=str(model_dir),
+                disable_update=True,
+                device=device,
+            )
+            on_ready()
+        except Exception as exc:
+            LOGGER.exception("Failed to load speech model")
+            on_error(str(exc))
+
+    def _transcribe(
+        self,
+        audio: np.ndarray,
+        on_result: Callable[[str], None],
+    ) -> None:
+        if self._model is None:
+            on_result("")
+            return
+
+        try:
+            results = self._model.generate(
+                input=audio,
+                cache={},
+                language="auto",
+                use_itn=True,
+                batch_size_s=60,
+            )
+            raw = results[0]["text"] if results else ""
+            on_result(strip_sense_tags(raw))
+        except Exception:
+            LOGGER.exception("Transcription failed")
+            on_result("")
+
+
+def strip_sense_tags(text: str) -> str:
+    return SENSE_TAG_RE.sub("", text).strip()
