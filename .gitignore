@@ -8,3 +8,7 @@ __pycache__/
 *.pyd
 .Python
 .pytest_cache/
+
+# PyInstaller build artifacts
+build/
+dist/
