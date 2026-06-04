@@ -1,0 +1,13 @@
+[project]
+name = "daryl-typeless"
+version = "0.1.0"
+description = "Push-to-talk voice-to-text"
+requires-python = ">=3.10"
+dependencies = [
+    "vosk",
+    "sounddevice",
+    "customtkinter",
+]
+
+[project.scripts]
+typeless = "app:main"

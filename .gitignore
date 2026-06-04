@@ -1,0 +1,9 @@
+.venv/
+.git-main/
+.vscode/
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+.pytest_cache/
