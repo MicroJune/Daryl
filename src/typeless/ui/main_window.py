@@ -19,6 +19,19 @@ from typeless.platform.windows import (
 
 LOGGER = logging.getLogger(__name__)
 
+# Apple-style dark palette
+_BG = "#1c1c1e"
+_SURFACE = "#2c2c2e"
+_BORDER = "#3a3a3c"
+_TEXT = "#ffffff"
+_SECONDARY = "#8e8e93"
+_BLUE = "#0a84ff"
+_BLUE_HOVER = "#3a9eff"
+_RED = "#ff453a"
+_RED_HOVER = "#ff6961"
+_GREEN = "#30d158"
+_AMBER = "#ff9f0a"
+
 
 class TypeLessApp(ctk.CTk):
     def __init__(self) -> None:
@@ -27,8 +40,9 @@ class TypeLessApp(ctk.CTk):
         ctk.set_default_color_theme("blue")
 
         self.title("TypeLess")
-        self.geometry("320x260")
+        self.geometry("300x240")
         self.resizable(False, False)
+        self.configure(fg_color=_BG)
         self.attributes("-topmost", True)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -55,70 +69,96 @@ class TypeLessApp(ctk.CTk):
             return 0
 
     def _build_ui(self) -> None:
-        self._status_lbl = ctk.CTkLabel(
-            self,
-            text="Ready to record",
-            font=ctk.CTkFont(size=13),
-        )
-        self._status_lbl.pack(pady=(16, 4))
+        # Status row: colored dot + label
+        status_row = ctk.CTkFrame(self, fg_color="transparent")
+        status_row.pack(pady=(22, 0))
 
+        self._status_dot = ctk.CTkLabel(
+            status_row,
+            text="●",
+            font=ctk.CTkFont(size=9),
+            text_color=_GREEN,
+            width=14,
+        )
+        self._status_dot.pack(side="left", padx=(0, 5))
+
+        self._status_lbl = ctk.CTkLabel(
+            status_row,
+            text="Ready to record",
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            text_color=_SECONDARY,
+        )
+        self._status_lbl.pack(side="left")
+
+        # Transcription display
         self._textbox = ctk.CTkTextbox(
             self,
-            height=100,
-            width=280,
-            wrap="word",
-            font=ctk.CTkFont(size=12),
+            height=76,
+            width=260,
+            fg_color=_SURFACE,
+            border_width=1,
+            border_color=_BORDER,
+            text_color=_TEXT,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            corner_radius=10,
             state="disabled",
+            wrap="word",
         )
-        self._textbox.pack(padx=20, pady=(0, 10))
+        self._textbox.pack(padx=20, pady=(12, 0))
 
+        # Record button — pill shape
         self._record_btn = ctk.CTkButton(
             self,
             text="Start Recording",
-            fg_color="#2d7a2d",
-            hover_color="#3a9a3a",
-            height=40,
-            font=ctk.CTkFont(size=13, weight="bold"),
+            fg_color=_BLUE,
+            hover_color=_BLUE_HOVER,
+            text_color=_TEXT,
+            height=46,
+            width=260,
+            corner_radius=23,
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
             command=self._toggle_recording,
-            state="normal",
         )
-        self._record_btn.pack(pady=(0, 8))
+        self._record_btn.pack(padx=20, pady=(12, 0))
 
         self._build_hotkey_row()
 
     def _build_hotkey_row(self) -> None:
         row = ctk.CTkFrame(self, fg_color="transparent")
-        row.pack(pady=(0, 14))
+        row.pack(pady=(10, 14))
 
-        ctk.CTkLabel(row, text="Hotkey:", font=ctk.CTkFont(size=11)).pack(
-            side="left",
-            padx=(0, 6),
-        )
+        ctk.CTkLabel(
+            row,
+            text="Hotkey",
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            text_color=_SECONDARY,
+        ).pack(side="left", padx=(0, 5))
+
         self._hotkey_lbl = ctk.CTkLabel(
             row,
             text=format_hotkey(self._config.hotkey),
-            font=ctk.CTkFont(size=11, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            text_color=_TEXT,
             width=110,
             anchor="w",
         )
-        self._hotkey_lbl.pack(side="left", padx=(0, 6))
+        self._hotkey_lbl.pack(side="left", padx=(0, 8))
 
         self._change_btn = ctk.CTkButton(
             row,
             text="Change",
-            width=64,
-            height=26,
-            font=ctk.CTkFont(size=11),
+            width=60,
+            height=24,
+            corner_radius=12,
+            fg_color="transparent",
+            border_width=1,
+            border_color=_BORDER,
+            text_color=_SECONDARY,
+            hover_color=_SURFACE,
+            font=ctk.CTkFont(family="Segoe UI", size=11),
             command=self._start_hotkey_capture,
         )
         self._change_btn.pack(side="left")
-
-    def _on_app_ready(self) -> None:
-        try:
-            self._hotkeys.register(self._config.hotkey)
-        except Exception as exc:
-            LOGGER.exception("Failed to register hotkey")
-            self._set_status(f"Hotkey unavailable: {exc}")
 
     def _own_hwnds(self) -> set[int]:
         return {h for h in {self.winfo_id(), self._get_frame_hwnd()} if h}
@@ -134,6 +174,13 @@ class TypeLessApp(ctk.CTk):
             target.focus_hwnd,
         )
         return target
+
+    def _on_app_ready(self) -> None:
+        try:
+            self._hotkeys.register(self._config.hotkey)
+        except Exception as exc:
+            LOGGER.exception("Failed to register hotkey")
+            self._set_status(f"Hotkey unavailable: {exc}")
 
     def _load_engine_for_recording(self) -> None:
         if self._engine_loading:
@@ -205,8 +252,8 @@ class TypeLessApp(ctk.CTk):
         self._recorder.start()
         self._record_btn.configure(
             text="Stop",
-            fg_color="#7a2d2d",
-            hover_color="#9a3a3a",
+            fg_color=_RED,
+            hover_color=_RED_HOVER,
         )
         self._set_status("Recording...")
         self._set_text("")
@@ -237,8 +284,8 @@ class TypeLessApp(ctk.CTk):
     def _on_recording_error(self, exc: Exception) -> None:
         self._record_btn.configure(
             text="Start Recording",
-            fg_color="#2d7a2d",
-            hover_color="#3a9a3a",
+            fg_color=_BLUE,
+            hover_color=_BLUE_HOVER,
             state="normal",
         )
         self._set_status(f"Recording failed: {exc}")
@@ -246,8 +293,8 @@ class TypeLessApp(ctk.CTk):
     def _finish(self, text: str) -> None:
         self._record_btn.configure(
             text="Start Recording",
-            fg_color="#2d7a2d",
-            hover_color="#3a9a3a",
+            fg_color=_BLUE,
+            hover_color=_BLUE_HOVER,
             state="normal",
         )
         if text:
@@ -280,6 +327,18 @@ class TypeLessApp(ctk.CTk):
 
     def _set_status(self, text: str) -> None:
         self._status_lbl.configure(text=text)
+        tl = text.lower()
+        if "recording" in tl:
+            dot = _RED
+        elif "process" in tl or "inject" in tl or "prepar" in tl or "loading" in tl:
+            dot = _AMBER
+        elif "fail" in tl or "error" in tl or "unavailable" in tl or "no target" in tl:
+            dot = _RED
+        elif "ready" in tl:
+            dot = _GREEN
+        else:
+            dot = _SECONDARY
+        self._status_dot.configure(text_color=dot)
 
     def _set_text(self, text: str) -> None:
         self._textbox.configure(state="normal")
