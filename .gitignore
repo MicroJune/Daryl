@@ -1,4 +1,5 @@
 .venv/
+.cache/
 .git-main/
 .vscode/
 __pycache__/

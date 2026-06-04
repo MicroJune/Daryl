@@ -2,11 +2,18 @@
 name = "daryl-typeless"
 version = "0.1.0"
 description = "Push-to-talk voice-to-text"
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.14"
 dependencies = [
-    "vosk",
+    "funasr",
+    "torch",
+    "torchaudio",
+    "filelock",
+    "huggingface-hub",
+    "numpy",
     "sounddevice",
     "customtkinter",
+    "keyboard",
+    "mouse",
 ]
 
 [project.scripts]
