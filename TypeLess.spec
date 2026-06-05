@@ -20,6 +20,7 @@ a = Analysis(
     binaries=_binaries,
     datas=_datas + [
         ("assets/models/sensevoice-small", "assets/models/sensevoice-small"),
+        ("src/img", "src/img"),
     ],
     hiddenimports=_hiddenimports + [
         "torch",

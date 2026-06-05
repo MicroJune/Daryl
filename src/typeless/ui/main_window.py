@@ -6,12 +6,15 @@ import logging
 import threading
 from typing import Any
 
+import tkinter
+
 import customtkinter as ctk
 
 from typeless.asr.engine import ASREngine
 from typeless.audio.recorder import AudioRecorder
 from typeless.config import Config
 from typeless.hotkeys import HotkeyManager, format_hotkey
+from typeless.paths import bundle_root
 from typeless.platform.windows import (
     TextInjectionTarget,
     capture_text_target,
@@ -40,6 +43,10 @@ _TRANSPARENT = "#010101"
 class TypeLessApp(ctk.CTk):
     def __init__(self) -> None:
         super().__init__()
+        _icon_file = bundle_root() / "src" / "img" / "typeless.png"
+        if _icon_file.exists():
+            self._app_icon = tkinter.PhotoImage(file=str(_icon_file))
+            self.iconphoto(True, self._app_icon)
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
 
