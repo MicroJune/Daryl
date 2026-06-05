@@ -30,3 +30,6 @@ packages = ["src/typeless"]
 dev = [
     "pyinstaller>=6.20.0",
 ]
+lite = [
+    "faster-whisper",
+]

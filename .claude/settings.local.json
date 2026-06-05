@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell($size = \\(Get-ChildItem \"c:\\\\Users\\\\zhang\\\\projects\\\\Daryl_TypeLess\\\\dist\" -Recurse -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum\\).Sum; \"$\\([math]::Round\\($size/1MB, 0\\)\\) MB total\")"
+    ]
+  }
+}

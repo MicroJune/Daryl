@@ -1,4 +1,5 @@
 """FunASR/SenseVoice speech recognition engine."""
+# ASREngine is kept as an alias for backward compatibility
 
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ SENSE_TAG_RE = re.compile(r"<\|[^|]+\|>")
 MIN_AVAILABLE_MEMORY_MB = 3_000
 
 
-class ASREngine:
+class SenseVoiceEngine:
     """Loads the bundled SenseVoiceSmall model and transcribes audio."""
 
     SAMPLE_RATE = 16_000
@@ -34,8 +35,8 @@ class ASREngine:
 
     def load_async(
         self,
-        on_ready: Callable[[], None],
-        on_error: Callable[[str], None],
+        on_ready: Callable[[], Any],
+        on_error: Callable[[str], Any],
     ) -> None:
         threading.Thread(
             target=self._load,
@@ -46,8 +47,8 @@ class ASREngine:
     def transcribe_async(
         self,
         audio: np.ndarray,
-        on_result: Callable[[str], None],
-        on_error: Callable[[str], None] | None = None,
+        on_result: Callable[[str], Any],
+        on_error: Callable[[str], Any] | None = None,
     ) -> None:
         threading.Thread(
             target=self._transcribe,
@@ -57,8 +58,8 @@ class ASREngine:
 
     def _load(
         self,
-        on_ready: Callable[[], None],
-        on_error: Callable[[str], None],
+        on_ready: Callable[[], Any],
+        on_error: Callable[[str], Any],
     ) -> None:
         try:
             LOGGER.info("_load: checking available memory")
@@ -105,8 +106,8 @@ class ASREngine:
     def _transcribe(
         self,
         audio: np.ndarray,
-        on_result: Callable[[str], None],
-        on_error: Callable[[str], None] | None = None,
+        on_result: Callable[[str], Any],
+        on_error: Callable[[str], Any] | None = None,
     ) -> None:
         if self._model is None:
             on_result("")
@@ -132,3 +133,6 @@ class ASREngine:
 
 def strip_sense_tags(text: str) -> str:
     return SENSE_TAG_RE.sub("", text).strip()
+
+
+ASREngine = SenseVoiceEngine

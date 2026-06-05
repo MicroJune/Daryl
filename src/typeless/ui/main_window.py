@@ -8,7 +8,7 @@ from typing import Any
 
 import customtkinter as ctk
 
-from typeless.asr.engine import ASREngine
+from typeless.asr.engine import SenseVoiceEngine
 from typeless.audio.recorder import AudioRecorder
 from typeless.config import Config
 from typeless.hotkeys import HotkeyManager, format_hotkey
@@ -42,7 +42,7 @@ _TRANSPARENT = "#010101"
 
 
 class TypeLessApp(ctk.CTk):
-    def __init__(self) -> None:
+    def __init__(self, engine=None) -> None:
         super().__init__()
         self._set_window_icon()
         ctk.set_appearance_mode("dark")
@@ -56,8 +56,8 @@ class TypeLessApp(ctk.CTk):
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self._config = Config.load()
-        self._engine = ASREngine()
-        self._recorder = AudioRecorder(sample_rate=ASREngine.SAMPLE_RATE)
+        self._engine = engine if engine is not None else SenseVoiceEngine()
+        self._recorder = AudioRecorder(sample_rate=self._engine.SAMPLE_RATE)
         self._hotkeys = HotkeyManager(on_trigger=self._on_hotkey_triggered)
         self._text_target = TextInjectionTarget()
         self._engine_loading = False

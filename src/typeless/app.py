@@ -8,6 +8,7 @@ def run() -> None:
     ensure_windows()
     configure_logging()
 
+    from typeless.asr.engine import SenseVoiceEngine
     from typeless.ui.main_window import TypeLessApp
 
-    TypeLessApp().mainloop()
+    TypeLessApp(engine=SenseVoiceEngine()).mainloop()
