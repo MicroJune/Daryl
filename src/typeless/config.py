@@ -7,7 +7,7 @@ import json
 import logging
 from pathlib import Path
 
-from typeless.paths import project_root, user_data_dir
+from typeless.paths import user_data_dir
 
 LOGGER = logging.getLogger(__name__)
 
@@ -18,11 +18,10 @@ class Config:
 
     @classmethod
     def load(cls) -> "Config":
-        for path in (_config_file(), _legacy_config_file()):
-            config = _load_from(path, cls)
-            if config is not None:
-                config._sanitize_hotkey()
-                return config
+        config = _load_from(_config_file(), cls)
+        if config is not None:
+            config._sanitize_hotkey()
+            return config
         return cls()
 
     def _sanitize_hotkey(self) -> None:
@@ -42,10 +41,6 @@ class Config:
 
 def _config_file() -> Path:
     return user_data_dir() / "config.json"
-
-
-def _legacy_config_file() -> Path:
-    return project_root() / "config.json"
 
 
 def _load_from(path: Path, config_type: type[Config]) -> Config | None:

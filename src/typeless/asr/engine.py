@@ -1,5 +1,4 @@
 """FunASR/SenseVoice speech recognition engine."""
-# ASREngine is kept as an alias for backward compatibility
 
 from __future__ import annotations
 
@@ -133,6 +132,3 @@ class SenseVoiceEngine:
 
 def strip_sense_tags(text: str) -> str:
     return SENSE_TAG_RE.sub("", text).strip()
-
-
-ASREngine = SenseVoiceEngine
