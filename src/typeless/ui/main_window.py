@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from typing import Any
 
 import customtkinter as ctk
 
@@ -14,6 +15,7 @@ from typeless.hotkeys import HotkeyManager, format_hotkey
 from typeless.platform.windows import (
     TextInjectionTarget,
     capture_text_target,
+    clear_no_activate,
     set_no_activate,
 )
 
@@ -31,6 +33,8 @@ _RED = "#ff453a"
 _RED_HOVER = "#ff6961"
 _GREEN = "#30d158"
 _AMBER = "#ff9f0a"
+# Key colour for pill-shaped compact window transparency (must not appear elsewhere in the UI)
+_TRANSPARENT = "#010101"
 
 
 class TypeLessApp(ctk.CTk):
@@ -52,15 +56,39 @@ class TypeLessApp(ctk.CTk):
         self._hotkeys = HotkeyManager(on_trigger=self._on_hotkey_triggered)
         self._text_target = TextInjectionTarget()
         self._engine_loading = False
+        self._start_on_ready = False
+        self._is_compact = False
+        self._drag_x = 0
+        self._drag_y = 0
 
         self._build_ui()
         self.after(200, self._apply_no_activate)
         self.after(0, self._on_app_ready)
 
+    # ------------------------------------------------------------------ #
+    #  WS_EX_NOACTIVATE management                                        #
+    # ------------------------------------------------------------------ #
+
     def _apply_no_activate(self) -> None:
         hwnds = {self.winfo_id(), self._get_frame_hwnd()}
         for hwnd in filter(None, hwnds):
             set_no_activate(hwnd)
+        if not getattr(self, "_no_activate_bindings_set", False):
+            self.bind("<Unmap>", self._on_window_minimize)
+            self.bind("<Map>", self._on_window_restore)
+            self._no_activate_bindings_set = True
+
+    def _on_window_minimize(self, _event: object) -> None:
+        if self._is_compact:
+            return
+        hwnds = {self.winfo_id(), self._get_frame_hwnd()}
+        for hwnd in filter(None, hwnds):
+            clear_no_activate(hwnd)
+
+    def _on_window_restore(self, _event: object) -> None:
+        if self._is_compact:
+            return
+        self.after(50, self._apply_no_activate)
 
     def _get_frame_hwnd(self) -> int:
         try:
@@ -68,10 +96,32 @@ class TypeLessApp(ctk.CTk):
         except (ValueError, TypeError):
             return 0
 
+    # ------------------------------------------------------------------ #
+    #  UI construction                                                     #
+    # ------------------------------------------------------------------ #
+
     def _build_ui(self) -> None:
-        # Status row: colored dot + label
-        status_row = ctk.CTkFrame(self, fg_color="transparent")
-        status_row.pack(pady=(22, 0))
+        self._main_frame = ctk.CTkFrame(self, fg_color="transparent")
+        self._main_frame.pack(fill="both", expand=True)
+
+        # Status row — spans full width; compact toggle sits on the right
+        status_row = ctk.CTkFrame(self._main_frame, fg_color="transparent")
+        status_row.pack(fill="x", padx=20, pady=(18, 0))
+
+        ctk.CTkButton(
+            status_row,
+            text="◱",
+            width=26,
+            height=22,
+            corner_radius=11,
+            fg_color="transparent",
+            border_width=1,
+            border_color=_BORDER,
+            text_color=_SECONDARY,
+            hover_color=_SURFACE,
+            font=ctk.CTkFont(family="Segoe UI", size=13),
+            command=self._enter_compact_mode,
+        ).pack(side="right")
 
         self._status_dot = ctk.CTkLabel(
             status_row,
@@ -92,7 +142,7 @@ class TypeLessApp(ctk.CTk):
 
         # Transcription display
         self._textbox = ctk.CTkTextbox(
-            self,
+            self._main_frame,
             height=76,
             width=260,
             fg_color=_SURFACE,
@@ -108,7 +158,7 @@ class TypeLessApp(ctk.CTk):
 
         # Record button — pill shape
         self._record_btn = ctk.CTkButton(
-            self,
+            self._main_frame,
             text="Start Recording",
             fg_color=_BLUE,
             hover_color=_BLUE_HOVER,
@@ -122,9 +172,10 @@ class TypeLessApp(ctk.CTk):
         self._record_btn.pack(padx=20, pady=(12, 0))
 
         self._build_hotkey_row()
+        self._build_compact_bar()
 
     def _build_hotkey_row(self) -> None:
-        row = ctk.CTkFrame(self, fg_color="transparent")
+        row = ctk.CTkFrame(self._main_frame, fg_color="transparent")
         row.pack(pady=(10, 14))
 
         ctk.CTkLabel(
@@ -139,7 +190,7 @@ class TypeLessApp(ctk.CTk):
             text=format_hotkey(self._config.hotkey),
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             text_color=_TEXT,
-            width=110,
+            width=100,
             anchor="w",
         )
         self._hotkey_lbl.pack(side="left", padx=(0, 8))
@@ -159,6 +210,105 @@ class TypeLessApp(ctk.CTk):
             command=self._start_hotkey_capture,
         )
         self._change_btn.pack(side="left")
+
+    def _build_compact_bar(self) -> None:
+        """Floating pill bar shown in compact mode — not packed until needed."""
+        self._compact_bar = ctk.CTkFrame(
+            self,
+            fg_color=_BG,
+            corner_radius=22,
+            border_width=1,
+            border_color=_BORDER,
+        )
+
+        self._compact_dot = ctk.CTkLabel(
+            self._compact_bar,
+            text="●",
+            font=ctk.CTkFont(size=9),
+            text_color=_GREEN,
+            width=14,
+        )
+        self._compact_dot.pack(side="left", padx=(14, 4))
+
+        self._compact_lbl = ctk.CTkLabel(
+            self._compact_bar,
+            text="Ready",
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            text_color=_SECONDARY,
+            anchor="w",
+        )
+        self._compact_lbl.pack(side="left", fill="x", expand=True)
+
+        self._compact_record_btn = ctk.CTkButton(
+            self._compact_bar,
+            text="▶",
+            width=30,
+            height=30,
+            corner_radius=15,
+            fg_color=_BLUE,
+            hover_color=_BLUE_HOVER,
+            text_color=_TEXT,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            command=self._toggle_recording,
+        )
+        self._compact_record_btn.pack(side="left", padx=(0, 4))
+
+        ctk.CTkButton(
+            self._compact_bar,
+            text="⤢",
+            width=30,
+            height=30,
+            corner_radius=15,
+            fg_color="transparent",
+            hover_color=_SURFACE,
+            border_width=1,
+            border_color=_BORDER,
+            text_color=_SECONDARY,
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            command=self._exit_compact_mode,
+        ).pack(side="left", padx=(0, 10))
+
+        for widget in (self._compact_bar, self._compact_dot, self._compact_lbl):
+            widget.bind("<ButtonPress-1>", self._on_drag_start)
+            widget.bind("<B1-Motion>", self._on_drag_motion)
+
+    # ------------------------------------------------------------------ #
+    #  Compact mode                                                        #
+    # ------------------------------------------------------------------ #
+
+    def _enter_compact_mode(self) -> None:
+        self._is_compact = True
+        x, y = self.winfo_x(), self.winfo_y()
+        self._main_frame.pack_forget()
+        self.overrideredirect(True)
+        self.geometry(f"240x44+{x}+{y}")
+        self.configure(fg_color=_TRANSPARENT)
+        self.attributes("-transparentcolor", _TRANSPARENT)
+        self._compact_bar.pack(fill="both", expand=True)
+        self.after(100, self._apply_no_activate)
+
+    def _exit_compact_mode(self) -> None:
+        self._is_compact = False
+        x, y = self.winfo_x(), self.winfo_y()
+        self._compact_bar.pack_forget()
+        self.overrideredirect(False)
+        self.geometry(f"300x240+{x}+{y}")
+        self.configure(fg_color=_BG)
+        self._main_frame.pack(fill="both", expand=True)
+        self.after(200, self._apply_no_activate)
+
+    def _on_drag_start(self, event: Any) -> None:
+        self._drag_x = event.x
+        self._drag_y = event.y
+
+    def _on_drag_motion(self, event: Any) -> None:
+        x = self.winfo_x() + (event.x - self._drag_x)
+        y = self.winfo_y() + (event.y - self._drag_y)
+        self.geometry(f"+{x}+{y}")
+
+    # ------------------------------------------------------------------ #
+    #  Helpers                                                             #
+    # ------------------------------------------------------------------ #
 
     def _own_hwnds(self) -> set[int]:
         return {h for h in {self.winfo_id(), self._get_frame_hwnd()} if h}
@@ -181,48 +331,96 @@ class TypeLessApp(ctk.CTk):
         except Exception as exc:
             LOGGER.exception("Failed to register hotkey")
             self._set_status(f"Hotkey unavailable: {exc}")
+        self._engine_loading = True
+        self._engine.load_async(
+            on_ready=lambda: self.after(0, self._on_engine_loaded),
+            on_error=lambda msg: self.after(0, lambda m=msg: self._on_engine_preload_error(m)),
+        )
 
     def _load_engine_for_recording(self) -> None:
         if self._engine_loading:
+            # Preload already running — register intent and update UI
+            self._start_on_ready = True
+            self._text_target = self._capture_target()
+            self._set_text("")
+            self._set_status("Preparing speech model...")
+            self._record_btn.configure(state="disabled")
+            self._compact_record_btn.configure(state="disabled")
+            self._change_btn.configure(state="disabled")
             return
 
         self._engine_loading = True
+        self._start_on_ready = True
         self._text_target = self._capture_target()
         self._set_text("")
         self._set_status("Preparing speech model...")
         self._record_btn.configure(state="disabled")
+        self._compact_record_btn.configure(state="disabled")
         self._change_btn.configure(state="disabled")
         self._engine.load_async(
-            on_ready=lambda: self.after(0, self._on_engine_ready_for_recording),
+            on_ready=lambda: self.after(0, self._on_engine_loaded),
             on_error=lambda msg: self.after(0, lambda m=msg: self._on_engine_error(m)),
         )
 
-    def _on_engine_ready_for_recording(self) -> None:
+    def _on_engine_loaded(self) -> None:
         self._engine_loading = False
         self._change_btn.configure(state="normal")
         self._record_btn.configure(state="normal")
-        self._start_recording(capture_target=False)
+        self._compact_record_btn.configure(state="normal")
+        if self._start_on_ready:
+            self._start_on_ready = False
+            self._start_recording(capture_target=False)
+        else:
+            self._set_status("Ready to record")
+
+    def _on_engine_preload_error(self, msg: str) -> None:
+        self._engine_loading = False
+        LOGGER.warning("Engine preload failed: %s", msg)
+        if self._start_on_ready:
+            self._start_on_ready = False
+            self._record_btn.configure(state="normal")
+            self._compact_record_btn.configure(state="normal")
+            self._change_btn.configure(state="normal")
+            self._set_status(msg[:80])
 
     def _on_engine_error(self, msg: str) -> None:
         self._engine_loading = False
+        self._start_on_ready = False
         LOGGER.error("Engine load failed: %s", msg)
         self._record_btn.configure(state="normal")
+        self._compact_record_btn.configure(state="normal")
         self._change_btn.configure(state="normal")
         self._set_status(msg[:80])
 
     def _start_hotkey_capture(self) -> None:
         self._change_btn.configure(state="disabled")
         self._record_btn.configure(state="disabled")
+        self._compact_record_btn.configure(state="disabled")
         self._set_status("Press a key combination...")
         self._hotkeys.unregister()
         self._hotkeys.capture_async(
             on_captured=lambda hk: self.after(
                 0,
                 lambda h=hk: self._finish_hotkey_capture(h),
-            )
+            ),
+            on_blocked=lambda: self.after(
+                0,
+                lambda: self._set_status("Reserved by system — try another"),
+            ),
         )
 
-    def _finish_hotkey_capture(self, hotkey: str) -> None:
+    def _finish_hotkey_capture(self, hotkey: str | None) -> None:
+        if hotkey is None:
+            try:
+                self._hotkeys.register(self._config.hotkey)
+                self._set_status("Ready")
+            except Exception as exc:
+                LOGGER.exception("Failed to re-register hotkey after cancel")
+                self._set_status(f"Hotkey unavailable: {exc}")
+            self._change_btn.configure(state="normal")
+            self._record_btn.configure(state="normal")
+            self._compact_record_btn.configure(state="normal")
+            return
         self._config.hotkey = hotkey
         self._config.save()
         self._hotkey_lbl.configure(text=format_hotkey(hotkey))
@@ -234,6 +432,7 @@ class TypeLessApp(ctk.CTk):
             self._set_status(f"Hotkey unavailable: {exc}")
         self._change_btn.configure(state="normal")
         self._record_btn.configure(state="normal")
+        self._compact_record_btn.configure(state="normal")
 
     def _on_hotkey_triggered(self) -> None:
         self.after(0, self._toggle_recording)
@@ -250,11 +449,8 @@ class TypeLessApp(ctk.CTk):
         if capture_target:
             self._text_target = self._capture_target()
         self._recorder.start()
-        self._record_btn.configure(
-            text="Stop",
-            fg_color=_RED,
-            hover_color=_RED_HOVER,
-        )
+        self._record_btn.configure(text="Stop", fg_color=_RED, hover_color=_RED_HOVER)
+        self._compact_record_btn.configure(text="■", fg_color=_RED, hover_color=_RED_HOVER)
         self._set_status("Recording...")
         self._set_text("")
         threading.Thread(target=self._record_loop, daemon=True).start()
@@ -262,6 +458,7 @@ class TypeLessApp(ctk.CTk):
     def _stop_recording(self) -> None:
         self._recorder.stop()
         self._record_btn.configure(state="disabled")
+        self._compact_record_btn.configure(state="disabled")
         self._set_status("Processing...")
 
     def _record_loop(self) -> None:
@@ -283,19 +480,19 @@ class TypeLessApp(ctk.CTk):
 
     def _on_recording_error(self, exc: Exception) -> None:
         self._record_btn.configure(
-            text="Start Recording",
-            fg_color=_BLUE,
-            hover_color=_BLUE_HOVER,
-            state="normal",
+            text="Start Recording", fg_color=_BLUE, hover_color=_BLUE_HOVER, state="normal"
+        )
+        self._compact_record_btn.configure(
+            text="▶", fg_color=_BLUE, hover_color=_BLUE_HOVER, state="normal"
         )
         self._set_status(f"Recording failed: {exc}")
 
     def _finish(self, text: str) -> None:
         self._record_btn.configure(
-            text="Start Recording",
-            fg_color=_BLUE,
-            hover_color=_BLUE_HOVER,
-            state="normal",
+            text="Start Recording", fg_color=_BLUE, hover_color=_BLUE_HOVER, state="normal"
+        )
+        self._compact_record_btn.configure(
+            text="▶", fg_color=_BLUE, hover_color=_BLUE_HOVER, state="normal"
         )
         if text:
             self._set_text(text)
@@ -339,6 +536,9 @@ class TypeLessApp(ctk.CTk):
         else:
             dot = _SECONDARY
         self._status_dot.configure(text_color=dot)
+        short = text if len(text) <= 16 else text[:15] + "…"
+        self._compact_lbl.configure(text=short)
+        self._compact_dot.configure(text_color=dot)
 
     def _set_text(self, text: str) -> None:
         self._textbox.configure(state="normal")

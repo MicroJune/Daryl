@@ -259,3 +259,9 @@ def set_no_activate(hwnd: int) -> None:
     hwnd_pointer = _as_hwnd(hwnd)
     style = USER32.GetWindowLongW(hwnd_pointer, GWL_EXSTYLE)
     USER32.SetWindowLongW(hwnd_pointer, GWL_EXSTYLE, style | WS_EX_NOACTIVATE)
+
+
+def clear_no_activate(hwnd: int) -> None:
+    hwnd_pointer = _as_hwnd(hwnd)
+    style = USER32.GetWindowLongW(hwnd_pointer, GWL_EXSTYLE)
+    USER32.SetWindowLongW(hwnd_pointer, GWL_EXSTYLE, style & ~WS_EX_NOACTIVATE)

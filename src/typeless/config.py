@@ -18,8 +18,15 @@ class Config:
         for path in (_config_file(), _legacy_config_file()):
             config = _load_from(path, cls)
             if config is not None:
+                config._sanitize_hotkey()
                 return config
         return cls()
+
+    def _sanitize_hotkey(self) -> None:
+        if self.hotkey.startswith("mouse:"):
+            return
+        parts = [p for p in self.hotkey.lower().split("+") if p not in ("escape", "esc")]
+        self.hotkey = "+".join(parts) if parts else "ctrl+shift+space"
 
     def save(self) -> None:
         path = _config_file()
