@@ -6,8 +6,6 @@ import logging
 import threading
 from typing import Any
 
-import tkinter
-
 import customtkinter as ctk
 
 from typeless.asr.engine import ASREngine
@@ -17,8 +15,11 @@ from typeless.hotkeys import HotkeyManager, format_hotkey
 from typeless.paths import bundle_root
 from typeless.platform.windows import (
     TextInjectionTarget,
+    apply_dark_titlebar,
     capture_text_target,
+    clear_layered,
     clear_no_activate,
+    set_layered_alpha,
     set_no_activate,
 )
 
@@ -43,10 +44,7 @@ _TRANSPARENT = "#010101"
 class TypeLessApp(ctk.CTk):
     def __init__(self) -> None:
         super().__init__()
-        _icon_file = bundle_root() / "src" / "img" / "typeless.png"
-        if _icon_file.exists():
-            self._app_icon = tkinter.PhotoImage(file=str(_icon_file))
-            self.iconphoto(True, self._app_icon)
+        self._set_window_icon()
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
 
@@ -71,6 +69,15 @@ class TypeLessApp(ctk.CTk):
         self._build_ui()
         self.after(200, self._apply_no_activate)
         self.after(0, self._on_app_ready)
+    
+    def _set_window_icon(self) -> None:
+        try:
+            ico_path = bundle_root() / "src" / "img" / "typeless.ico"
+            if not ico_path.exists():
+                return
+            self.wm_iconbitmap(str(ico_path))
+        except Exception:
+            LOGGER.debug("Failed to set window icon", exc_info=True)
 
     # ------------------------------------------------------------------ #
     #  WS_EX_NOACTIVATE management                                        #
@@ -298,10 +305,21 @@ class TypeLessApp(ctk.CTk):
         self._is_compact = False
         x, y = self.winfo_x(), self.winfo_y()
         self._compact_bar.pack_forget()
+        self.withdraw()
         self.overrideredirect(False)
+        self.attributes("-transparentcolor", "")
+        self.update_idletasks()                      # ensure new frame hwnd is valid
         self.geometry(f"300x240+{x}+{y}")
         self.configure(fg_color=_BG)
         self._main_frame.pack(fill="both", expand=True)
+        hwnd = self._get_frame_hwnd()
+        if hwnd:
+            set_layered_alpha(hwnd, 0)               # DWM level: fully invisible
+            apply_dark_titlebar(hwnd)
+        self.deiconify()
+        self.update()                                # flush WM_PAINT/WM_ERASEBKGND while invisible
+        if hwnd:
+            clear_layered(hwnd)                      # reveal fully-rendered dark window
         self.after(200, self._apply_no_activate)
 
     def _on_drag_start(self, event: Any) -> None:

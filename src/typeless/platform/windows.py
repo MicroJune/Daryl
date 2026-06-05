@@ -28,6 +28,8 @@ if sys.platform == "win32":
     USER32.AttachThreadInput.restype = ctypes.c_bool
     USER32.GetWindowLongW.argtypes = (ctypes.c_void_p, ctypes.c_int)
     USER32.SetWindowLongW.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_long)
+    USER32.SetLayeredWindowAttributes.argtypes = (ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ubyte, ctypes.c_ulong)
+    USER32.SetLayeredWindowAttributes.restype = ctypes.c_bool
     KERNEL32.GetCurrentThreadId.restype = ctypes.c_ulong
 else:
     USER32 = None
@@ -35,6 +37,8 @@ else:
 
 GWL_EXSTYLE = -20
 WS_EX_NOACTIVATE = 0x08000000
+WS_EX_LAYERED = 0x00080000
+LWA_ALPHA = 0x00000002
 KEYEVENTF_UNICODE = 0x0004
 KEYEVENTF_KEYUP = 0x0002
 SW_RESTORE = 9
@@ -265,3 +269,39 @@ def clear_no_activate(hwnd: int) -> None:
     hwnd_pointer = _as_hwnd(hwnd)
     style = USER32.GetWindowLongW(hwnd_pointer, GWL_EXSTYLE)
     USER32.SetWindowLongW(hwnd_pointer, GWL_EXSTYLE, style & ~WS_EX_NOACTIVATE)
+
+
+def apply_dark_titlebar(hwnd: int) -> None:
+    """Force dark title bar on Windows 10 1809+ / Windows 11."""
+    if sys.platform != "win32":
+        return
+    try:
+        DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+        value = ctypes.c_int(1)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            _as_hwnd(hwnd),
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            ctypes.byref(value),
+            ctypes.sizeof(value),
+        )
+    except Exception:
+        pass
+
+
+def set_layered_alpha(hwnd: int, alpha: int) -> None:
+    """Add WS_EX_LAYERED and set window alpha (0=invisible, 255=opaque)."""
+    if sys.platform != "win32":
+        return
+    hwnd_p = _as_hwnd(hwnd)
+    style = USER32.GetWindowLongW(hwnd_p, GWL_EXSTYLE)
+    USER32.SetWindowLongW(hwnd_p, GWL_EXSTYLE, style | WS_EX_LAYERED)
+    USER32.SetLayeredWindowAttributes(hwnd_p, 0, alpha, LWA_ALPHA)
+
+
+def clear_layered(hwnd: int) -> None:
+    """Remove WS_EX_LAYERED, restoring normal DWM compositing."""
+    if sys.platform != "win32":
+        return
+    hwnd_p = _as_hwnd(hwnd)
+    style = USER32.GetWindowLongW(hwnd_p, GWL_EXSTYLE)
+    USER32.SetWindowLongW(hwnd_p, GWL_EXSTYLE, style & ~WS_EX_LAYERED)
