@@ -7,7 +7,7 @@ import sounddevice as sd
 
 
 class AudioRecorder:
-    def __init__(self, sample_rate: int, blocksize: int = 4096) -> None:
+    def __init__(self, sample_rate: int, blocksize: int = 1024) -> None:
         self._sample_rate = sample_rate
         self._blocksize = blocksize
         self._recording = False
@@ -25,19 +25,22 @@ class AudioRecorder:
         self._recording = False
 
     def record_until_stopped(self) -> np.ndarray:
-        with sd.RawInputStream(
-            samplerate=self._sample_rate,
-            blocksize=self._blocksize,
-            dtype="int16",
-            channels=1,
-        ) as stream:
-            while self._recording:
-                data, _ = stream.read(self._blocksize)
-                chunk = (
-                    np.frombuffer(bytes(data), dtype=np.int16).astype(np.float32)
-                    / 32768.0
-                )
-                self._chunks.append(chunk)
+        try:
+            with sd.RawInputStream(
+                samplerate=self._sample_rate,
+                blocksize=self._blocksize,
+                dtype="int16",
+                channels=1,
+            ) as stream:
+                while self._recording:
+                    data, _ = stream.read(self._blocksize)
+                    chunk = (
+                        np.frombuffer(bytes(data), dtype=np.int16).astype(np.float32)
+                        / 32768.0
+                    )
+                    self._chunks.append(chunk)
+        finally:
+            self._recording = False  # always reset so recording property stays consistent
 
         if not self._chunks:
             return np.array([], dtype=np.float32)

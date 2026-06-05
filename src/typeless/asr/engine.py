@@ -47,10 +47,11 @@ class ASREngine:
         self,
         audio: np.ndarray,
         on_result: Callable[[str], None],
+        on_error: Callable[[str], None] | None = None,
     ) -> None:
         threading.Thread(
             target=self._transcribe,
-            args=(audio, on_result),
+            args=(audio, on_result, on_error),
             daemon=True,
         ).start()
 
@@ -63,7 +64,7 @@ class ASREngine:
             LOGGER.info("_load: checking available memory")
             available_memory = available_physical_memory_mb()
             LOGGER.info("_load: available memory = %d MB", available_memory)
-            if 0 < available_memory < MIN_AVAILABLE_MEMORY_MB:
+            if available_memory != 0 and available_memory < MIN_AVAILABLE_MEMORY_MB:
                 raise RuntimeError(
                     "Not enough memory to load the speech model. "
                     "Close other apps and try again."
@@ -105,6 +106,7 @@ class ASREngine:
         self,
         audio: np.ndarray,
         on_result: Callable[[str], None],
+        on_error: Callable[[str], None] | None = None,
     ) -> None:
         if self._model is None:
             on_result("")
@@ -120,9 +122,12 @@ class ASREngine:
             )
             raw = results[0]["text"] if results else ""
             on_result(strip_sense_tags(raw))
-        except Exception:
+        except Exception as exc:
             LOGGER.exception("Transcription failed")
-            on_result("")
+            if on_error:
+                on_error(str(exc))
+            else:
+                on_result("")
 
 
 def strip_sense_tags(text: str) -> str:

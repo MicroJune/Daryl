@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 import json
+import logging
 from pathlib import Path
 
 from typeless.paths import project_root, user_data_dir
+
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass
@@ -56,5 +59,6 @@ def _load_from(path: Path, config_type: type[Config]) -> Config | None:
             if key in config_type.__dataclass_fields__
         }
         return config_type(**known)
-    except Exception:
+    except Exception as exc:
+        LOGGER.warning("Failed to load config from %s: %s", path, exc)
         return None

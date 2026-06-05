@@ -451,6 +451,7 @@ class TypeLessApp(ctk.CTk):
         self._recorder.start()
         self._record_btn.configure(text="Stop", fg_color=_RED, hover_color=_RED_HOVER)
         self._compact_record_btn.configure(text="■", fg_color=_RED, hover_color=_RED_HOVER)
+        self._change_btn.configure(state="disabled")
         self._set_status("Recording...")
         self._set_text("")
         threading.Thread(target=self._record_loop, daemon=True).start()
@@ -476,7 +477,18 @@ class TypeLessApp(ctk.CTk):
         self._engine.transcribe_async(
             audio=audio,
             on_result=lambda text: self.after(0, lambda t=text: self._finish(t)),
+            on_error=lambda msg: self.after(0, lambda m=msg: self._on_transcription_error(m)),
         )
+
+    def _on_transcription_error(self, msg: str) -> None:
+        self._record_btn.configure(
+            text="Start Recording", fg_color=_BLUE, hover_color=_BLUE_HOVER, state="normal"
+        )
+        self._compact_record_btn.configure(
+            text="▶", fg_color=_BLUE, hover_color=_BLUE_HOVER, state="normal"
+        )
+        self._change_btn.configure(state="normal")
+        self._set_status(f"Transcription failed: {msg[:60]}")
 
     def _on_recording_error(self, exc: Exception) -> None:
         self._record_btn.configure(
@@ -485,6 +497,7 @@ class TypeLessApp(ctk.CTk):
         self._compact_record_btn.configure(
             text="▶", fg_color=_BLUE, hover_color=_BLUE_HOVER, state="normal"
         )
+        self._change_btn.configure(state="normal")
         self._set_status(f"Recording failed: {exc}")
 
     def _finish(self, text: str) -> None:
@@ -494,6 +507,7 @@ class TypeLessApp(ctk.CTk):
         self._compact_record_btn.configure(
             text="▶", fg_color=_BLUE, hover_color=_BLUE_HOVER, state="normal"
         )
+        self._change_btn.configure(state="normal")
         if text:
             self._set_text(text)
             self._set_status("Injecting...")
@@ -527,7 +541,7 @@ class TypeLessApp(ctk.CTk):
         tl = text.lower()
         if "recording" in tl:
             dot = _RED
-        elif "process" in tl or "inject" in tl or "prepar" in tl or "loading" in tl:
+        elif "process" in tl or "inject" in tl or "prepar" in tl or "loading" in tl or "press" in tl or "reserved" in tl:
             dot = _AMBER
         elif "fail" in tl or "error" in tl or "unavailable" in tl or "no target" in tl:
             dot = _RED
