@@ -17,7 +17,7 @@ from typing import Any
 LOGGER = logging.getLogger(__name__)
 
 _DASHSCOPE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
-_MODEL = "qwen-plus"
+_DEFAULT_MODEL = "qwen-plus"
 _TIMEOUT_SECONDS = 20
 
 _SYSTEM_PROMPT = (
@@ -37,10 +37,11 @@ class Translator:
     A single instance can be reused across multiple calls; it is thread-safe.
     """
 
-    def __init__(self, api_key: str) -> None:
+    def __init__(self, api_key: str, model: str = _DEFAULT_MODEL) -> None:
         if not api_key:
             raise ValueError("api_key must not be empty")
         self._api_key = api_key
+        self._model = model
 
     def translate_async(
         self,
@@ -59,6 +60,9 @@ class Translator:
             daemon=True,
             name="translate",
         ).start()
+
+    # Uniform interface shared with Polisher so both can be used in a pipeline.
+    process_async = translate_async
 
     # ------------------------------------------------------------------ #
     # Private helpers
@@ -83,7 +87,7 @@ class Translator:
         """Perform a synchronous HTTP POST and return the translated string."""
         payload = json.dumps(
             {
-                "model": _MODEL,
+                "model": self._model,
                 "messages": [
                     {"role": "system", "content": _SYSTEM_PROMPT},
                     {"role": "user", "content": text},

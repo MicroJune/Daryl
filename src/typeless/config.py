@@ -15,8 +15,12 @@ LOGGER = logging.getLogger(__name__)
 @dataclass
 class Config:
     hotkey: str = "ctrl+shift+space"
+    polish: bool = False
+    polish_model: str = "qwen-plus"
     translate: bool = False
+    translate_model: str = "qwen-plus"
     dashscope_api_key: str = ""
+    format_mode: str = "normal"
 
     @classmethod
     def load(cls) -> "Config":
