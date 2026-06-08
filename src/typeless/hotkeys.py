@@ -278,7 +278,6 @@ class HotkeyManager:
 
         def capture_mouse() -> None:
             def on_event(event: Any) -> None:
-                print(f"Mouse event: {event}")
                 if (
                     isinstance(event, mouse_lib.ButtonEvent)
                     and event.event_type == mouse_lib.DOWN

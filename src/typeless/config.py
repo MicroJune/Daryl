@@ -15,6 +15,8 @@ LOGGER = logging.getLogger(__name__)
 @dataclass
 class Config:
     hotkey: str = "ctrl+shift+space"
+    translate: bool = False
+    dashscope_api_key: str = ""
 
     @classmethod
     def load(cls) -> "Config":

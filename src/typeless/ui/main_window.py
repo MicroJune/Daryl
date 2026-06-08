@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 from typing import Any
 
 import customtkinter as ctk
@@ -12,6 +13,7 @@ from typeless.asr.engine import SenseVoiceEngine
 from typeless.audio.recorder import AudioRecorder
 from typeless.config import Config
 from typeless.hotkeys import HotkeyManager, format_hotkey
+from typeless.translation import Translator, TranslationError
 from typeless.paths import bundle_root
 from typeless.platform.windows import (
     TextInjectionTarget,
@@ -49,7 +51,7 @@ class TypeLessApp(ctk.CTk):
         ctk.set_default_color_theme("blue")
 
         self.title("TypeLess")
-        self.geometry("300x240")
+        self.geometry("300x260")
         self.resizable(False, False)
         self.configure(fg_color=_BG)
         self.attributes("-topmost", True)
@@ -63,6 +65,7 @@ class TypeLessApp(ctk.CTk):
         self._engine_loading = False
         self._start_on_ready = False
         self._is_compact = False
+        self._settings_dialog: ctk.CTkToplevel | None = None
         self._drag_x = 0
         self._drag_y = 0
 
@@ -120,7 +123,7 @@ class TypeLessApp(ctk.CTk):
 
         # Status row — spans full width; compact toggle sits on the right
         status_row = ctk.CTkFrame(self._main_frame, fg_color="transparent")
-        status_row.pack(fill="x", padx=20, pady=(18, 0))
+        status_row.pack(fill="x", padx=20, pady=(20, 0))
 
         ctk.CTkButton(
             status_row,
@@ -136,6 +139,21 @@ class TypeLessApp(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=13),
             command=self._enter_compact_mode,
         ).pack(side="right")
+
+        ctk.CTkButton(
+            status_row,
+            text="⚙",
+            width=26,
+            height=22,
+            corner_radius=11,
+            fg_color="transparent",
+            border_width=1,
+            border_color=_BORDER,
+            text_color=_SECONDARY,
+            hover_color=_SURFACE,
+            font=ctk.CTkFont(family="Segoe UI", size=13),
+            command=self._show_settings_dialog,
+        ).pack(side="right", padx=(0, 4))
 
         self._status_dot = ctk.CTkLabel(
             status_row,
@@ -168,7 +186,7 @@ class TypeLessApp(ctk.CTk):
             state="disabled",
             wrap="word",
         )
-        self._textbox.pack(padx=20, pady=(12, 0))
+        self._textbox.pack(padx=20, pady=(14, 0))
 
         # Record button — pill shape
         self._record_btn = ctk.CTkButton(
@@ -183,34 +201,25 @@ class TypeLessApp(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
             command=self._toggle_recording,
         )
-        self._record_btn.pack(padx=20, pady=(12, 0))
+        self._record_btn.pack(padx=20, pady=(14, 0))
 
-        self._build_hotkey_row()
+        self._build_translate_row()
+        self._build_hidden_hotkey_widgets()
         self._build_compact_bar()
 
-    def _build_hotkey_row(self) -> None:
-        row = ctk.CTkFrame(self._main_frame, fg_color="transparent")
-        row.pack(pady=(10, 14))
-
-        ctk.CTkLabel(
-            row,
-            text="Hotkey",
-            font=ctk.CTkFont(family="Segoe UI", size=11),
-            text_color=_SECONDARY,
-        ).pack(side="left", padx=(0, 5))
+    def _build_hidden_hotkey_widgets(self) -> None:
+        # Widgets are created off-screen so existing state-management calls
+        # (_change_btn.configure(state=...)) continue to work without changes.
+        _hidden = ctk.CTkFrame(self)
 
         self._hotkey_lbl = ctk.CTkLabel(
-            row,
+            _hidden,
             text=format_hotkey(self._config.hotkey),
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             text_color=_TEXT,
-            width=100,
-            anchor="w",
         )
-        self._hotkey_lbl.pack(side="left", padx=(0, 8))
-
         self._change_btn = ctk.CTkButton(
-            row,
+            _hidden,
             text="Change",
             width=60,
             height=24,
@@ -223,7 +232,181 @@ class TypeLessApp(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=11),
             command=self._start_hotkey_capture,
         )
-        self._change_btn.pack(side="left")
+
+    def _build_translate_row(self) -> None:
+        row = ctk.CTkFrame(self._main_frame, fg_color="transparent")
+        row.pack(pady=(14, 20))
+
+        self._translate_switch = ctk.CTkSwitch(
+            row,
+            text="Translate to English",
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            text_color=_SECONDARY,
+            command=self._on_translate_toggle,
+            width=36,
+            height=18,
+            button_color=_BLUE,
+            button_hover_color=_BLUE_HOVER,
+            progress_color=_BLUE,
+        )
+        self._translate_switch.pack()
+        if self._config.translate:
+            self._translate_switch.select()
+
+    def _on_translate_toggle(self) -> None:
+        self._config.translate = bool(self._translate_switch.get())
+        self._config.save()
+
+    def _show_settings_dialog(self) -> None:
+        if self._settings_dialog is not None and self._settings_dialog.winfo_exists():
+            self._settings_dialog.focus()
+            return
+
+        dialog = ctk.CTkToplevel(self)
+        self._settings_dialog = dialog
+        dialog.title("Settings")
+        dialog.resizable(False, False)
+        dialog.attributes("-topmost", True)
+
+        dw, dh = 320, 300
+        x = self.winfo_x() + (self.winfo_width() - dw) // 2
+        y = self.winfo_y() + (self.winfo_height() - dh) // 2
+        dialog.geometry(f"{dw}x{dh}+{x}+{y}")
+        dialog.grab_set()
+        dialog.focus()
+
+        def section_label(text: str, top_pad: int = 20) -> None:
+            ctk.CTkLabel(
+                dialog,
+                text=text,
+                font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
+                text_color=_SECONDARY,
+                anchor="w",
+            ).pack(fill="x", padx=20, pady=(top_pad, 6))
+
+        def card() -> ctk.CTkFrame:
+            return ctk.CTkFrame(
+                dialog,
+                fg_color=_SURFACE,
+                corner_radius=10,
+                border_width=1,
+                border_color=_BORDER,
+            )
+
+        # ── Hotkey ──────────────────────────────────────────────────── #
+        section_label("HOTKEY")
+        hotkey_card = card()
+        hotkey_card.pack(fill="x", padx=20)
+
+        inner = ctk.CTkFrame(hotkey_card, fg_color="transparent")
+        inner.pack(fill="x", padx=14, pady=12)
+
+        hotkey_lbl = ctk.CTkLabel(
+            inner,
+            text=format_hotkey(self._config.hotkey),
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            text_color=_TEXT,
+            anchor="w",
+        )
+        hotkey_lbl.pack(side="left", fill="x", expand=True)
+
+        def on_change_hotkey() -> None:
+            hotkey_lbl.configure(text="Press a key...", text_color=_SECONDARY)
+            change_btn.configure(state="disabled")
+            dialog.grab_release()
+            self._start_hotkey_capture(on_done=lambda: _after_capture())
+
+        def _after_capture() -> None:
+            if dialog.winfo_exists():
+                hotkey_lbl.configure(
+                    text=format_hotkey(self._config.hotkey),
+                    text_color=_TEXT,
+                )
+                change_btn.configure(state="normal")
+                dialog.grab_set()
+
+        change_btn = ctk.CTkButton(
+            inner,
+            text="Change",
+            width=70,
+            height=28,
+            corner_radius=14,
+            fg_color="transparent",
+            border_width=1,
+            border_color=_BORDER,
+            text_color=_SECONDARY,
+            hover_color=_BG,
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            command=on_change_hotkey,
+        )
+        change_btn.pack(side="right")
+
+        # ── Translation ──────────────────────────────────────────────── #
+        section_label("TRANSLATION", top_pad=18)
+        trans_card = card()
+        trans_card.pack(fill="x", padx=20)
+
+        ctk.CTkLabel(
+            trans_card,
+            text="DashScope API Key",
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            text_color=_SECONDARY,
+            anchor="w",
+        ).pack(fill="x", padx=14, pady=(12, 4))
+
+        api_entry = ctk.CTkEntry(
+            trans_card,
+            show="•",
+            height=32,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            fg_color=_BG,
+            border_color=_BORDER,
+            text_color=_TEXT,
+            placeholder_text="sk-...",
+        )
+        if self._config.dashscope_api_key:
+            api_entry.insert(0, self._config.dashscope_api_key)
+        api_entry.pack(fill="x", padx=14, pady=(0, 10))
+
+        btn_row = ctk.CTkFrame(trans_card, fg_color="transparent")
+        btn_row.pack(fill="x", padx=14, pady=(0, 12))
+
+        def save_key() -> None:
+            self._config.dashscope_api_key = api_entry.get().strip()
+            self._config.save()
+            dialog.destroy()
+
+        def clear_key() -> None:
+            api_entry.delete(0, "end")
+
+        ctk.CTkButton(
+            btn_row,
+            text="Save",
+            width=80,
+            height=28,
+            corner_radius=14,
+            fg_color=_BLUE,
+            hover_color=_BLUE_HOVER,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            command=save_key,
+        ).pack(side="right")
+
+        ctk.CTkButton(
+            btn_row,
+            text="Clear",
+            width=70,
+            height=28,
+            corner_radius=14,
+            fg_color="transparent",
+            border_width=1,
+            border_color=_BORDER,
+            text_color=_SECONDARY,
+            hover_color=_BG,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            command=clear_key,
+        ).pack(side="right", padx=(0, 8))
+
+        api_entry.bind("<Return>", lambda _e: save_key())
 
     def _build_compact_bar(self) -> None:
         """Floating pill bar shown in compact mode — not packed until needed."""
@@ -324,7 +507,7 @@ class TypeLessApp(ctk.CTk):
         self.overrideredirect(False)
         self.attributes("-transparentcolor", "")
         self.update_idletasks()                      # ensure new frame hwnd is valid
-        self.geometry(f"300x240+{x}+{y}")
+        self.geometry(f"300x260+{x}+{y}")
         self.configure(fg_color=_BG)
         self._main_frame.pack(fill="both", expand=True)
         hwnd = self._get_frame_hwnd()
@@ -432,7 +615,7 @@ class TypeLessApp(ctk.CTk):
         self._change_btn.configure(state="normal")
         self._set_status(msg[:80])
 
-    def _start_hotkey_capture(self) -> None:
+    def _start_hotkey_capture(self, on_done: Callable[[], None] | None = None) -> None:
         self._change_btn.configure(state="disabled")
         self._record_btn.configure(state="disabled")
         self._compact_record_btn.configure(state="disabled")
@@ -441,7 +624,7 @@ class TypeLessApp(ctk.CTk):
         self._hotkeys.capture_async(
             on_captured=lambda hk: self.after(
                 0,
-                lambda h=hk: self._finish_hotkey_capture(h),
+                lambda h=hk: self._finish_hotkey_capture(h, on_done),
             ),
             on_blocked=lambda: self.after(
                 0,
@@ -449,7 +632,7 @@ class TypeLessApp(ctk.CTk):
             ),
         )
 
-    def _finish_hotkey_capture(self, hotkey: str | None) -> None:
+    def _finish_hotkey_capture(self, hotkey: str | None, on_done: Callable[[], None] | None = None) -> None:
         if hotkey is None:
             try:
                 self._hotkeys.register(self._config.hotkey)
@@ -460,6 +643,8 @@ class TypeLessApp(ctk.CTk):
             self._change_btn.configure(state="normal")
             self._record_btn.configure(state="normal")
             self._compact_record_btn.configure(state="normal")
+            if on_done:
+                on_done()
             return
         self._config.hotkey = hotkey
         self._config.save()
@@ -473,6 +658,8 @@ class TypeLessApp(ctk.CTk):
         self._change_btn.configure(state="normal")
         self._record_btn.configure(state="normal")
         self._compact_record_btn.configure(state="normal")
+        if on_done:
+            on_done()
 
     def _on_hotkey_triggered(self) -> None:
         self.after(0, self._toggle_recording)
@@ -516,9 +703,35 @@ class TypeLessApp(ctk.CTk):
 
         self._engine.transcribe_async(
             audio=audio,
-            on_result=lambda text: self.after(0, lambda t=text: self._finish(t)),
+            on_result=lambda text: self.after(0, lambda t=text: self._on_transcribed(t)),
             on_error=lambda msg: self.after(0, lambda m=msg: self._on_transcription_error(m)),
         )
+
+    def _on_transcribed(self, text: str) -> None:
+        """Called on the main thread after ASR completes.
+
+        Routes to translation when enabled and a key is configured,
+        otherwise passes the text directly to _finish.
+        """
+        if self._config.translate and self._config.dashscope_api_key and text:
+            self._set_status("Translating...")
+            Translator(self._config.dashscope_api_key).translate_async(
+                text=text,
+                on_result=lambda t: self.after(0, lambda translated=t: self._finish(translated)),
+                on_error=lambda msg: self.after(0, lambda m=msg: self._on_translation_error(m)),
+            )
+        else:
+            self._finish(text)
+
+    def _on_translation_error(self, msg: str) -> None:
+        self._record_btn.configure(
+            text="Start Recording", fg_color=_BLUE, hover_color=_BLUE_HOVER, state="normal"
+        )
+        self._compact_record_btn.configure(
+            text="▶", fg_color=_BLUE, hover_color=_BLUE_HOVER, state="normal"
+        )
+        self._change_btn.configure(state="normal")
+        self._set_status(f"Translation failed: {msg[:60]}")
 
     def _on_transcription_error(self, msg: str) -> None:
         self._record_btn.configure(
