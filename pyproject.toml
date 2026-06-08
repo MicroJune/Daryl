@@ -11,9 +11,9 @@ dependencies = [
     "huggingface-hub",
     "numpy",
     "sounddevice",
-    "customtkinter",
     "keyboard",
     "mouse",
+    "pyqt6>=6.11.0",
 ]
 
 [project.scripts]

@@ -61,7 +61,7 @@ class Polisher:
         """Start async polishing in a daemon thread.
 
         Callbacks are invoked from the worker thread — callers that update a
-        GUI must dispatch back to the main thread themselves (e.g. `after(0, ...)`).
+        GUI must dispatch back to the main thread themselves (e.g. via Qt signals).
         """
         threading.Thread(
             target=self._run,
