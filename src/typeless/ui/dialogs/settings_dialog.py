@@ -52,7 +52,7 @@ class SettingsDialog(QDialog):
         super().__init__(parent, Qt.WindowType.WindowStaysOnTopHint)
         self._config = config
         self.setWindowTitle("Settings")
-        self.setFixedSize(320, 460)
+        self.setFixedSize(320, 400)
         self.setStyleSheet(f"QDialog {{ background: {theme.BG}; }}")
         self._build()
 
@@ -65,7 +65,7 @@ class SettingsDialog(QDialog):
         root.addWidget(self._build_hotkey_card())
         root.addSpacing(18)
 
-        root.addWidget(self._section("TRANSLATION"))
+        root.addWidget(self._section("AI SERVICES"))
         root.addWidget(self._build_translation_card())
         root.addSpacing(18)
 
@@ -73,7 +73,6 @@ class SettingsDialog(QDialog):
             "FORMAT — applied after transcription, independent of Polish"
         ))
         root.addWidget(self._build_format_card())
-        root.addStretch()
 
     # ── Section builders ─────────────────────────────────────────── #
 
@@ -111,7 +110,7 @@ class SettingsDialog(QDialog):
         key_lbl.setStyleSheet(f"color: {theme.SECONDARY}; background: transparent;")
         layout.addWidget(key_lbl)
 
-        self._api_entry = QLineEdit()
+        self._api_entry = QLineEdit("")
         self._api_entry.setEchoMode(QLineEdit.EchoMode.Password)
         self._api_entry.setFont(theme.make_font(12))
         self._api_entry.setPlaceholderText("sk-...")

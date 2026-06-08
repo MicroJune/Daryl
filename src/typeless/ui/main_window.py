@@ -50,7 +50,7 @@ from typeless.ui.views.main_view import MainView
 
 LOGGER = logging.getLogger(__name__)
 
-_WIN_W, _WIN_H = 300, 300
+_WIN_W, _WIN_H = 300, 320
 
 
 class TypeLessApp(QMainWindow):
@@ -66,6 +66,7 @@ class TypeLessApp(QMainWindow):
 
         self._engine_loading = False
         self._start_on_ready = False
+        self._processing = False  # True while transcribing/pipeline running
         self._settings_dialog: SettingsDialog | None = None
 
         self._build_ui()
@@ -167,9 +168,11 @@ class TypeLessApp(QMainWindow):
             QTimer.singleShot(50, self._apply_no_activate)
 
     def closeEvent(self, event) -> None:
+        self._recorder.stop()
         self._hotkeys.unregister()
         self._compact_bar.close()
         super().closeEvent(event)
+        QApplication.quit()
 
     # ── Compact mode ─────────────────────────────────────────────── #
 
@@ -200,7 +203,6 @@ class TypeLessApp(QMainWindow):
         self.move(pos)
         self.show()
         self.repaint()
-        QApplication.processEvents()
         if hwnd:
             clear_layered(hwnd)
         QTimer.singleShot(200, self._apply_no_activate)
@@ -361,6 +363,8 @@ class TypeLessApp(QMainWindow):
     def _toggle_recording(self) -> None:
         if self._recorder.recording:
             self._stop_recording()
+        elif self._processing:
+            return  # ignore hotkey while transcription/pipeline is running
         elif self._engine.ready:
             self._start_recording()
         else:
@@ -379,6 +383,7 @@ class TypeLessApp(QMainWindow):
 
     def _stop_recording(self) -> None:
         self._recorder.stop()
+        self._processing = True
         play_stop()
         self._set_record_enabled(False)
         self._set_status("Processing...")
@@ -448,6 +453,7 @@ class TypeLessApp(QMainWindow):
         self._set_status(f"Recording failed: {exc}")
 
     def _reset_record_ui(self) -> None:
+        self._processing = False
         self._main_view.set_recording(False)
         self._compact_bar.set_recording(False)
         self._set_record_enabled(True)

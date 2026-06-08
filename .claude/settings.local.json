@@ -1,7 +1,9 @@
 {
   "permissions": {
     "allow": [
-      "PowerShell($size = \\(Get-ChildItem \"c:\\\\Users\\\\zhang\\\\projects\\\\Daryl_TypeLess\\\\dist\" -Recurse -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum\\).Sum; \"$\\([math]::Round\\($size/1MB, 0\\)\\) MB total\")"
+      "PowerShell($size = \\(Get-ChildItem \"c:\\\\Users\\\\zhang\\\\projects\\\\Daryl_TypeLess\\\\dist\" -Recurse -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum\\).Sum; \"$\\([math]::Round\\($size/1MB, 0\\)\\) MB total\")",
+      "PowerShell(Start-Sleep -Seconds 20; Add-Type -AssemblyName System.Windows.Forms; $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bitmap = New-Object System.Drawing.Bitmap\\($screen.Width, $screen.Height\\); $g = [System.Drawing.Graphics]::FromImage\\($bitmap\\); $g.CopyFromScreen\\($screen.Location, [System.Drawing.Point]::Empty, $screen.Size\\); $bitmap.Save\\(\"$env:TEMP\\\\typeless_screenshot2.png\"\\); Write-Output \"Done\")",
+      "PowerShell([WinEnum2]::Get\\(\\) | Where-Object { $_ -match \"TypeLess\" })"
     ]
   }
 }

@@ -38,11 +38,11 @@ class MainView(QWidget):
 
     def _build(self, *, polish: bool, translate: bool) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 20, 20, 18)
+        root.setContentsMargins(20, 12, 20, 14)
         root.setSpacing(0)
 
         root.addLayout(self._build_status_row())
-        root.addSpacing(14)
+        root.addSpacing(10)
         root.addWidget(self._build_textbox(), alignment=Qt.AlignmentFlag.AlignHCenter)
         root.addSpacing(14)
         root.addWidget(self._build_record_btn(), alignment=Qt.AlignmentFlag.AlignHCenter)
@@ -51,9 +51,9 @@ class MainView(QWidget):
 
     # ── Sub-builders ─────────────────────────────────────────────── #
 
-    def _build_status_row(self) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.setSpacing(0)
+    def _build_status_row(self) -> QVBoxLayout:
+        col = QVBoxLayout()
+        col.setSpacing(6)
 
         self._dot = QLabel("●")
         self._dot.setFont(theme.make_font(9))
@@ -66,23 +66,27 @@ class MainView(QWidget):
             f"color: {theme.SECONDARY}; background: transparent;"
         )
 
-        settings_btn = self._icon_btn(
+        status_row = QHBoxLayout()
+        status_row.setSpacing(0)
+        status_row.addWidget(self._dot)
+        status_row.addSpacing(5)
+        status_row.addWidget(self._status_lbl)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(4)
+        btn_row.addStretch()
+        btn_row.addWidget(self._icon_btn(
             "settings", self.settings_clicked,
             tooltip="Settings", icon_size=13, btn_size=26,
-        )
-        compact_btn = self._icon_btn(
+        ))
+        btn_row.addWidget(self._icon_btn(
             "compact", self.compact_clicked,
             tooltip="Compact mode", icon_size=13, btn_size=26,
-        )
+        ))
 
-        row.addWidget(self._dot)
-        row.addSpacing(5)
-        row.addWidget(self._status_lbl)
-        row.addStretch()
-        row.addWidget(settings_btn)
-        row.addSpacing(4)
-        row.addWidget(compact_btn)
-        return row
+        col.addLayout(status_row)
+        col.addLayout(btn_row)
+        return col
 
     def _build_textbox(self) -> QTextEdit:
         box = QTextEdit()
