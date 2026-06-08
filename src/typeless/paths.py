@@ -37,6 +37,13 @@ def bundled_whisper_model_dir() -> Path:
     return bundle_root() / "assets" / "models" / "whisper-base"
 
 
+def bundled_vosk_model_dir() -> Path:
+    override = os.environ.get("TYPELESS_VOSK_MODEL_DIR")
+    if override:
+        return Path(override).expanduser().resolve()
+    return bundle_root() / "assets" / "models" / "vosk-cn"
+
+
 def user_data_dir() -> Path:
     if sys.platform == "win32":
         base = os.environ.get("APPDATA") or os.environ.get("LOCALAPPDATA")
