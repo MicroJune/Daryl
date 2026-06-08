@@ -280,6 +280,21 @@ class TypeLessApp(ctk.CTk):
             text_color=_SECONDARY,
             font=ctk.CTkFont(family="Segoe UI", size=11),
             command=self._exit_compact_mode,
+        ).pack(side="left", padx=(0, 4))
+
+        ctk.CTkButton(
+            self._compact_bar,
+            text="✕",
+            width=30,
+            height=30,
+            corner_radius=15,
+            fg_color="transparent",
+            hover_color=_SURFACE,
+            border_width=1,
+            border_color=_BORDER,
+            text_color=_SECONDARY,
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            command=self.destroy,
         ).pack(side="left", padx=(0, 10))
 
         for widget in (self._compact_bar, self._compact_dot, self._compact_lbl):
