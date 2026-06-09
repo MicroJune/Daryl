@@ -18,8 +18,9 @@ class CompactBar(QWidget):
     record_clicked = pyqtSignal()
     expand_clicked = pyqtSignal()
     close_clicked = pyqtSignal()
+    meeting_clicked = pyqtSignal()
 
-    _W, _H, _R = 248, 46, 23  # width, height, corner radius
+    _W, _H, _R = 282, 46, 23  # width, height, corner radius
 
     def __init__(self) -> None:
         super().__init__(
@@ -65,6 +66,16 @@ class CompactBar(QWidget):
         )
         self._rec_btn.clicked.connect(self.record_clicked)
 
+        self._mtg_btn = self._ghost_btn(
+            icon_name="headphones",
+            icon_color=theme.SECONDARY,
+            icon_size=14,
+            hover_bg=theme.SURFACE,
+            btn_size=28,
+            tooltip="Meeting Translation",
+        )
+        self._mtg_btn.clicked.connect(self.meeting_clicked)
+
         expand_btn = self._ghost_btn(
             icon_name="expand",
             icon_color=theme.SECONDARY,
@@ -92,6 +103,8 @@ class CompactBar(QWidget):
         row.addStretch()
         row.addWidget(self._rec_btn)
         row.addSpacing(6)
+        row.addWidget(self._mtg_btn)
+        row.addSpacing(4)
         row.addWidget(expand_btn)
         row.addSpacing(4)
         row.addWidget(close_btn)
@@ -225,3 +238,16 @@ class CompactBar(QWidget):
 
     def set_record_enabled(self, enabled: bool) -> None:
         self._rec_btn.setEnabled(enabled)
+
+    def set_meeting(self, active: bool) -> None:
+        bg = theme.BLUE if active else "transparent"
+        hover = theme.BLUE_HOVER if active else theme.SURFACE
+        icon_color = theme.TEXT if active else theme.SECONDARY
+        radius = self._mtg_btn.width() // 2
+        self._mtg_btn.setIcon(icons.get("headphones", icon_color, 14))
+        self._mtg_btn.setStyleSheet(
+            f"QPushButton {{ background: {bg};"
+            f" border: 1px solid {theme.BORDER if not active else bg};"
+            f" border-radius: {radius}px; }}"
+            f"QPushButton:hover {{ background: {hover}; border-color: {hover}; }}"
+        )

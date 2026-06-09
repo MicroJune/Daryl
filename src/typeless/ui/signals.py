@@ -29,3 +29,7 @@ class AppSignals(QObject):
     # Post-transcription processing pipeline
     pipeline_step = pyqtSignal(str, object)  # (text, remaining_steps: list)
     pipeline_error = pyqtSignal(str, str)    # (error_msg, step_name)
+
+    # Meeting translation mode
+    meeting_loaded = pyqtSignal()
+    meeting_load_error = pyqtSignal(str)

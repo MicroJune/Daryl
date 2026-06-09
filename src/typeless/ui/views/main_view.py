@@ -25,6 +25,7 @@ class MainView(QWidget):
     compact_clicked = pyqtSignal()
     polish_toggled = pyqtSignal(bool)
     translate_toggled = pyqtSignal(bool)
+    meeting_toggled = pyqtSignal(bool)
 
     def __init__(
         self,
@@ -32,11 +33,12 @@ class MainView(QWidget):
         *,
         polish: bool = False,
         translate: bool = False,
+        meeting: bool = False,
     ) -> None:
         super().__init__(parent)
-        self._build(polish=polish, translate=translate)
+        self._build(polish=polish, translate=translate, meeting=meeting)
 
-    def _build(self, *, polish: bool, translate: bool) -> None:
+    def _build(self, *, polish: bool, translate: bool, meeting: bool = False) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 12, 20, 14)
         root.setSpacing(0)
@@ -47,7 +49,7 @@ class MainView(QWidget):
         root.addSpacing(14)
         root.addWidget(self._build_record_btn(), alignment=Qt.AlignmentFlag.AlignHCenter)
         root.addSpacing(12)
-        root.addWidget(self._build_options_card(polish=polish, translate=translate))
+        root.addWidget(self._build_options_card(polish=polish, translate=translate, meeting=meeting))
 
     # ── Sub-builders ─────────────────────────────────────────────── #
 
@@ -107,7 +109,7 @@ class MainView(QWidget):
         self._apply_rec_style(recording=False)
         return btn
 
-    def _build_options_card(self, *, polish: bool, translate: bool) -> QFrame:
+    def _build_options_card(self, *, polish: bool, translate: bool, meeting: bool = False) -> QFrame:
         card = QFrame()
         card.setStyleSheet(theme.CARD_STYLE)
         layout = QVBoxLayout(card)
@@ -123,6 +125,11 @@ class MainView(QWidget):
             layout, "Translate to English", translate,
             "Translates speech to English via Qwen API (requires API key)",
             self.translate_toggled,
+        )
+        self._meeting_sw = self._switch_row(
+            layout, "Meeting Translation", meeting,
+            "Capture speaker audio and translate in real time (local model, no API key)",
+            self.meeting_toggled,
         )
         return card
 
@@ -205,3 +212,9 @@ class MainView(QWidget):
 
     def set_record_enabled(self, enabled: bool) -> None:
         self._rec_btn.setEnabled(enabled)
+
+    def set_meeting_checked(self, checked: bool) -> None:
+        """Sync toggle state without emitting meeting_toggled."""
+        self._meeting_sw.blockSignals(True)
+        self._meeting_sw.setChecked(checked)
+        self._meeting_sw.blockSignals(False)

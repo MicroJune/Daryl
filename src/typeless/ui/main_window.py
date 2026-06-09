@@ -43,10 +43,12 @@ from typeless.platform.windows import (
 from typeless.polish import Polisher
 from typeless.sound import play_start, play_stop
 from typeless.translation import Translator
+from typeless.meeting.pipeline import MeetingPipeline
 from typeless.ui.dialogs.settings_dialog import SettingsDialog
 from typeless.ui.signals import AppSignals
 from typeless.ui.views.compact_bar import CompactBar
 from typeless.ui.views.main_view import MainView
+from typeless.ui.views.subtitle_bar import SubtitleBar
 
 LOGGER = logging.getLogger(__name__)
 
@@ -68,6 +70,11 @@ class TypeLessApp(QMainWindow):
         self._start_on_ready = False
         self._processing = False  # True while transcribing/pipeline running
         self._settings_dialog: SettingsDialog | None = None
+
+        self._meeting_active = False
+        self._meeting_loading = False
+        self._meeting_pipeline: MeetingPipeline | None = None
+        self._subtitle_bar: SubtitleBar | None = None
 
         self._build_ui()
         self._wire_ui_signals()
@@ -100,11 +107,13 @@ class TypeLessApp(QMainWindow):
         mv.compact_clicked.connect(self._enter_compact_mode)
         mv.polish_toggled.connect(self._on_polish_toggle)
         mv.translate_toggled.connect(self._on_translate_toggle)
+        mv.meeting_toggled.connect(self._on_meeting_toggle)
 
         cb = self._compact_bar
         cb.record_clicked.connect(self._toggle_recording)
         cb.expand_clicked.connect(self._exit_compact_mode)
         cb.close_clicked.connect(self.close)
+        cb.meeting_clicked.connect(self._toggle_meeting_compact)
 
     def _wire_backend_signals(self) -> None:
         """Connect AppSignals (cross-thread) → main-thread UI handlers."""
@@ -122,6 +131,8 @@ class TypeLessApp(QMainWindow):
         )
         s.pipeline_step.connect(self._run_pipeline)
         s.pipeline_error.connect(self._on_pipeline_error)
+        s.meeting_loaded.connect(self._on_meeting_loaded)
+        s.meeting_load_error.connect(self._on_meeting_load_error)
 
     def _set_window_icon(self) -> None:
         try:
@@ -170,6 +181,10 @@ class TypeLessApp(QMainWindow):
     def closeEvent(self, event) -> None:
         self._recorder.stop()
         self._hotkeys.unregister()
+        if self._meeting_pipeline is not None:
+            self._meeting_pipeline.stop()
+        if self._subtitle_bar is not None:
+            self._subtitle_bar.close()
         self._compact_bar.close()
         super().closeEvent(event)
         QApplication.quit()
@@ -299,6 +314,80 @@ class TypeLessApp(QMainWindow):
     def _on_translate_toggle(self, checked: bool) -> None:
         self._config.translate = checked
         self._config.save()
+
+    # ── Meeting translation mode ──────────────────────────────────── #
+
+    def _on_meeting_toggle(self, checked: bool) -> None:
+        if checked == self._meeting_active:
+            return
+        self._meeting_active = checked
+        self._compact_bar.set_meeting(checked)
+        if checked:
+            self._start_meeting_mode()
+        else:
+            self._stop_meeting_mode()
+
+    def _toggle_meeting_compact(self) -> None:
+        """Called from compact bar button — toggles meeting mode."""
+        new_state = not self._meeting_active
+        self._main_view.set_meeting_checked(new_state)
+        self._on_meeting_toggle(new_state)
+
+    def _start_meeting_mode(self) -> None:
+        # Disable recording while meeting mode is loading/active
+        self._set_record_enabled(False)
+
+        if self._meeting_pipeline is None:
+            # First activation — create pipeline and load models
+            self._meeting_pipeline = MeetingPipeline()
+            self._subtitle_bar = SubtitleBar()
+            self._meeting_pipeline.subtitle_ready.connect(
+                self._subtitle_bar.show_subtitle
+            )
+            self._meeting_pipeline.status_changed.connect(self._set_status)
+            self._meeting_loading = True
+            self._meeting_pipeline.load_async(
+                on_ready=lambda: self._signals.meeting_loaded.emit(),
+                on_error=lambda msg: self._signals.meeting_load_error.emit(msg),
+            )
+        elif self._meeting_pipeline.ready and self._subtitle_bar is not None:
+            self._meeting_pipeline.start()
+            self._subtitle_bar.show()
+            self._set_status("Meeting translation active")
+
+    def _stop_meeting_mode(self) -> None:
+        if self._meeting_pipeline is not None and self._meeting_pipeline.ready:
+            self._meeting_pipeline.stop()
+        if self._subtitle_bar is not None:
+            self._subtitle_bar.hide()
+        if not self._meeting_loading:
+            self._set_record_enabled(True)
+            self._set_status("Ready to record")
+
+    def _on_meeting_loaded(self) -> None:
+        self._meeting_loading = False
+        if (
+            self._meeting_active
+            and self._meeting_pipeline is not None
+            and self._subtitle_bar is not None
+        ):
+            self._meeting_pipeline.start()
+            self._subtitle_bar.show()
+            self._set_status("Meeting translation active")
+        else:
+            # User toggled off while models were loading
+            self._set_record_enabled(True)
+            self._set_status("Ready to record")
+
+    def _on_meeting_load_error(self, msg: str) -> None:
+        self._meeting_loading = False
+        self._meeting_active = False
+        self._meeting_pipeline = None
+        self._subtitle_bar = None
+        self._main_view.set_meeting_checked(False)
+        self._compact_bar.set_meeting(False)
+        self._set_record_enabled(True)
+        self._set_status(f"Meeting load failed: {msg[:55]}")
 
     # ── Hotkey capture ────────────────────────────────────────────── #
 

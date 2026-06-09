@@ -1,5 +1,6 @@
 """Top-level application bootstrap."""
 
+import os
 import sys
 
 from typeless.app_logging import configure_logging
@@ -22,4 +23,7 @@ def run() -> None:
     window = TypeLessApp(engine=SenseVoiceEngine())
     window.show()
 
-    sys.exit(app.exec())
+    # sys.exit() can hang here because daemon threads (ASR, meeting pipeline)
+    # keep the GIL active during cleanup. os._exit() terminates immediately;
+    # daemon threads are killed by the OS along with the process.
+    os._exit(app.exec())
