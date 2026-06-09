@@ -1,21 +1,30 @@
 # TypeLess PyInstaller spec
 # Build: uv run pyinstaller TypeLess.spec
 
-from PyInstaller.utils.hooks import collect_all, collect_data_files
-from pathlib import Path
+from PyInstaller.utils.hooks import collect_all
 
 block_cipher = None
 
-# Collect packages that embed data files or use dynamic imports
+# Packages that embed data files, C extensions, or use dynamic imports.
+# PyQt6 is handled automatically by PyInstaller 6.x built-in hooks.
 _datas, _binaries, _hiddenimports = [], [], []
-for pkg in ("customtkinter", "funasr", "modelscope", "sounddevice"):
+for pkg in (
+    "funasr",
+    "modelscope",
+    "sounddevice",
+    "faster_whisper",
+    "ctranslate2",    # faster-whisper C++ runtime
+    "transformers",   # Helsinki-NLP translation
+    "silero_vad",
+    "pyaudiowpatch",
+):
     d, b, h = collect_all(pkg)
     _datas += d
     _binaries += b
     _hiddenimports += h
 
 a = Analysis(
-    ["app.py"],
+    ["src/typeless/__main__.py"],
     pathex=["src"],
     binaries=_binaries,
     datas=_datas + [
@@ -31,9 +40,13 @@ a = Analysis(
         "mouse",
         "filelock",
         "huggingface_hub",
+        "sentencepiece",
         "packaging.version",
         "packaging.specifiers",
         "packaging.requirements",
+        "PyQt6.QtWidgets",
+        "PyQt6.QtCore",
+        "PyQt6.QtGui",
     ],
     hookspath=[],
     hooksconfig={},
@@ -43,6 +56,7 @@ a = Analysis(
         "IPython",
         "jupyter",
         "notebook",
+        "customtkinter",
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
@@ -61,14 +75,14 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=False,  # UPX can corrupt torch binaries
+    upx=False,  # UPX can corrupt torch/ctranslate2 binaries
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    # icon="assets/icon.ico",  # uncomment after adding an .ico file
+    icon="src/img/typeless.ico",
 )
 
 coll = COLLECT(
