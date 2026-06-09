@@ -77,6 +77,42 @@ It also ships a **Meeting Mode**: capture your speaker output, detect speech wit
 
 ---
 
+## Model Download
+
+TypeLess uses four AI models. One must be downloaded manually; the rest are fetched automatically on first run.
+
+### SenseVoiceSmall — required, manual download
+
+The dictation engine. Download and place in `assets/models/sensevoice-small/`.
+
+| Source | Link |
+|---|---|
+| ModelScope (国内推荐) | https://www.modelscope.cn/models/iic/SenseVoiceSmall |
+| HuggingFace | https://huggingface.co/FunAudioLLM/SenseVoiceSmall |
+
+Files needed inside `assets/models/sensevoice-small/`:
+
+```
+assets/models/sensevoice-small/
+├── model.pt          # ~893 MB — main weights
+├── model.py          # model definition
+└── config.yaml       # inference config
+```
+
+> **Tip**: set `TYPELESS_MODEL_DIR` environment variable to use a custom path instead of the default location.
+
+### Meeting Mode models — auto-downloaded on first use
+
+These three models are downloaded automatically when you first start Meeting Mode (internet required once; cached locally afterwards).
+
+| Model | Purpose | Source |
+|---|---|---|
+| `Systran/faster-whisper-base` | Speech recognition (~145 MB) | HuggingFace (auto) |
+| `Silero VAD` | Voice activity detection (~2 MB) | HuggingFace (auto) |
+| `Helsinki-NLP/opus-mt-en-zh` | En → Zh translation (~300 MB) | HuggingFace (auto) |
+
+---
+
 ## Quick Start
 
 ### Run from source
