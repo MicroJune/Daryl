@@ -16,3 +16,7 @@ dist/
 # Model weights (too large for GitHub, download separately)
 assets/models/sensevoice-small/model.pt
 assets/models/sensevoice-small/__pycache__/
+assets/models/whisper-base/
+assets/models/vosk-cn/
+assets/models/vosk-model-cn-0.22/
+assets/models/vosk-model-cn-0.22.zip
