@@ -133,6 +133,7 @@ class TypeLessApp(QMainWindow):
         s.pipeline_error.connect(self._on_pipeline_error)
         s.meeting_loaded.connect(self._on_meeting_loaded)
         s.meeting_load_error.connect(self._on_meeting_load_error)
+        s.status_warning.connect(self._on_status_warning)
 
     def _set_window_icon(self) -> None:
         try:
@@ -283,6 +284,7 @@ class TypeLessApp(QMainWindow):
 
     def _on_engine_loaded(self) -> None:
         self._engine_loading = False
+        self._recorder.log_devices()
         self._set_record_enabled(True)
         if self._start_on_ready:
             self._start_on_ready = False
@@ -343,6 +345,9 @@ class TypeLessApp(QMainWindow):
             self._subtitle_bar = SubtitleBar()
             self._meeting_pipeline.subtitle_ready.connect(
                 self._subtitle_bar.show_subtitle
+            )
+            self._meeting_pipeline.speech_started.connect(
+                self._subtitle_bar.show_listening
             )
             self._meeting_pipeline.status_changed.connect(self._set_status)
             self._meeting_loading = True
@@ -489,6 +494,19 @@ class TypeLessApp(QMainWindow):
             self._signals.transcription_done.emit("")
             return
 
+        import numpy as _np
+        duration_s = len(audio) / self._engine.SAMPLE_RATE
+        rms = float(_np.sqrt(_np.mean(audio ** 2)))
+        LOGGER.info("_record_loop: duration=%.2fs rms=%.4f", duration_s, rms)
+        if rms < 0.001:
+            LOGGER.warning("_record_loop: microphone signal is zero — device not transmitting")
+            self._signals.status_warning.emit("No mic signal")
+            return
+        if duration_s < 0.3 or rms < 0.008:
+            LOGGER.info("_record_loop: audio too short/quiet, skipping")
+            self._signals.transcription_done.emit("")
+            return
+
         self._engine.transcribe_async(
             audio=audio,
             on_result=lambda text: self._signals.transcription_done.emit(text),
@@ -540,6 +558,10 @@ class TypeLessApp(QMainWindow):
     def _on_recording_error(self, exc: object) -> None:
         self._reset_record_ui()
         self._set_status(f"Recording failed: {exc}")
+
+    def _on_status_warning(self, msg: str) -> None:
+        self._reset_record_ui()
+        self._set_status(msg)
 
     def _reset_record_ui(self) -> None:
         self._processing = False

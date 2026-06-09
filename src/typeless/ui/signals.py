@@ -33,3 +33,6 @@ class AppSignals(QObject):
     # Meeting translation mode
     meeting_loaded = pyqtSignal()
     meeting_load_error = pyqtSignal(str)
+
+    # Generic status warning from background threads (resets record UI, shows msg)
+    status_warning = pyqtSignal(str)

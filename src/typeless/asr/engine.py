@@ -113,6 +113,12 @@ class SenseVoiceEngine:
             return
 
         try:
+            LOGGER.info(
+                "_transcribe: audio len=%d (%.2fs), RMS=%.4f",
+                len(audio),
+                len(audio) / self.SAMPLE_RATE,
+                float(np.sqrt(np.mean(audio ** 2))) if len(audio) else 0.0,
+            )
             results = self._model.generate(
                 input=audio,
                 cache={},
@@ -121,6 +127,7 @@ class SenseVoiceEngine:
                 batch_size_s=60,
             )
             raw = results[0]["text"] if results else ""
+            LOGGER.info("_transcribe: raw=%r  stripped=%r", raw, strip_sense_tags(raw))
             on_result(strip_sense_tags(raw))
         except Exception as exc:
             LOGGER.exception("Transcription failed")

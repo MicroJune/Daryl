@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+import time
 from collections.abc import Callable
 
 import numpy as np
@@ -28,6 +29,7 @@ class MeetingPipeline(QObject):
     """
 
     subtitle_ready = pyqtSignal(str, str)   # (original_text, translated_text)
+    speech_started = pyqtSignal()           # VAD detected speech start
     status_changed = pyqtSignal(str)
 
     def __init__(self, device_index: int | None = None) -> None:
@@ -35,8 +37,12 @@ class MeetingPipeline(QObject):
         self._capture = LoopbackCapture(device_index)
         self._asr = MeetingASR()
         self._translator = EnZhTranslator()
-        self._vad = VadSegmenter(on_utterance=self._on_utterance)
-        self._utterance_queue: queue.Queue[np.ndarray] = queue.Queue(
+        self._vad = VadSegmenter(
+            on_utterance=self._on_utterance,
+            on_speech_start=self._on_speech_start,
+        )
+        # Queue holds (audio, enqueue_time) so we can measure queue-wait latency.
+        self._utterance_queue: queue.Queue[tuple[np.ndarray, float]] = queue.Queue(
             maxsize=_MAX_QUEUED_UTTERANCES
         )
         self._running = False
@@ -85,7 +91,7 @@ class MeetingPipeline(QObject):
         self._capture.stop()
         self._vad.reset()
         try:
-            self._utterance_queue.put_nowait(np.array([], dtype=np.float32))
+            self._utterance_queue.put_nowait((np.array([], dtype=np.float32), 0.0))
         except queue.Full:
             pass
         if self._process_thread is not None:
@@ -97,11 +103,15 @@ class MeetingPipeline(QObject):
     def _on_audio_chunk(self, audio: np.ndarray) -> None:
         self._vad.process(audio)
 
+    def _on_speech_start(self) -> None:
+        # Called from the PyAudio callback thread — emit signal to Qt main thread.
+        self.speech_started.emit()
+
     def _on_utterance(self, audio: np.ndarray) -> None:
         # Called from the PyAudio callback thread — must not block.
         try:
-            self._utterance_queue.put_nowait(audio)
-            LOGGER.debug("Utterance queued (%.1fs)", len(audio) / 16_000)
+            self._utterance_queue.put_nowait((audio, time.perf_counter()))
+            LOGGER.debug("Utterance queued (%.2fs audio)", len(audio) / 16_000)
         except queue.Full:
             LOGGER.debug("Utterance queue full, dropping")
 
@@ -110,26 +120,40 @@ class MeetingPipeline(QObject):
     def _process_loop(self) -> None:
         while self._running:
             try:
-                audio = self._utterance_queue.get(timeout=1.0)
+                audio, t_queued = self._utterance_queue.get(timeout=1.0)
             except queue.Empty:
                 continue
             if not self._running or len(audio) == 0:
                 break
-            self._process_chunk(audio)
+            self._process_chunk(audio, t_queued)
 
-    def _process_chunk(self, audio: np.ndarray) -> None:
-        LOGGER.debug("Processing utterance len=%.1fs", len(audio) / 16_000)
+    def _process_chunk(self, audio: np.ndarray, t_queued: float) -> None:
+        audio_dur = len(audio) / 16_000
+        t_dequeued = time.perf_counter()
+        queue_wait = t_dequeued - t_queued
+        LOGGER.info(
+            "[TIMING] audio=%.2fs  queue_wait=%.3fs",
+            audio_dur, queue_wait,
+        )
         try:
+            t0 = time.perf_counter()
             text, lang = self._asr.transcribe(audio)
+            t_asr = time.perf_counter() - t0
+            LOGGER.info("[TIMING] asr=%.3fs  lang=%s  text=%r", t_asr, lang, (text or "")[:60])
             if not text:
                 return
-            LOGGER.debug("lang=%s  text=%r", lang, text[:60])
 
+            t0 = time.perf_counter()
             if lang == "zh":
                 translated = self._asr.translate_to_english(audio)
-                self.subtitle_ready.emit(text, translated)
             else:
                 translated = self._translator.translate(text)
-                self.subtitle_ready.emit(text, translated)
+            t_translate = time.perf_counter() - t0
+            t_total = time.perf_counter() - t_queued
+            LOGGER.info(
+                "[TIMING] translate=%.3fs  TOTAL_from_queue=%.3fs",
+                t_translate, t_total,
+            )
+            self.subtitle_ready.emit(text, translated)
         except Exception:
             LOGGER.exception("Error in meeting transcription/translation")

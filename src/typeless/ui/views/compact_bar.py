@@ -1,11 +1,83 @@
 """Compact floating pill bar — frameless, always-on-top, drag-able."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QPoint, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QPoint, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPainterPath
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
 from typeless.ui import icons, theme
+
+
+class _DragScrollLabel(QWidget):
+    """Status text label that scrolls horizontally when dragged with the mouse.
+
+    When the full text fits, mouse events are ignored so the parent pill
+    window can still be dragged. When text overflows, left-button drag
+    scrolls the visible portion instead.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._text = ""
+        self._offset = 0.0
+        self._drag_x: float | None = None
+        self._drag_offset = 0.0
+
+    def set_text(self, text: str) -> None:
+        self._text = text
+        self._offset = 0.0
+        self.setCursor(
+            Qt.CursorShape.SizeHorCursor
+            if self._max_offset() > 0
+            else Qt.CursorShape.ArrowCursor
+        )
+        self.update()
+
+    def sizeHint(self) -> QSize:
+        return QSize(40, self.fontMetrics().height() + 4)
+
+    def _text_width(self) -> float:
+        return float(self.fontMetrics().horizontalAdvance(self._text))
+
+    def _max_offset(self) -> float:
+        return max(0.0, self._text_width() - self.width() + 2)
+
+    def paintEvent(self, _) -> None:
+        p = QPainter(self)
+        p.setFont(self.font())
+        p.setPen(QColor(theme.SECONDARY))
+        p.setClipRect(self.rect())
+        p.drawText(
+            QRectF(-self._offset, 0, self._text_width() + 4, float(self.height())),
+            Qt.AlignmentFlag.AlignVCenter,
+            self._text,
+        )
+
+    def mousePressEvent(self, e) -> None:
+        if e.button() == Qt.MouseButton.LeftButton and self._max_offset() > 0:
+            self._drag_x = e.position().x()
+            self._drag_offset = self._offset
+            e.accept()
+        else:
+            e.ignore()
+
+    def mouseMoveEvent(self, e) -> None:
+        if self._drag_x is not None:
+            delta = e.position().x() - self._drag_x
+            self._offset = max(0.0, min(self._max_offset(), self._drag_offset - delta))
+            self.update()
+            e.accept()
+
+    def mouseReleaseEvent(self, e) -> None:
+        if self._drag_x is not None:
+            self._drag_x = None
+            e.accept()
+        else:
+            e.ignore()
+
+    def resizeEvent(self, e) -> None:
+        self._offset = min(self._offset, max(0.0, self._max_offset()))
+        super().resizeEvent(e)
 
 
 class CompactBar(QWidget):
@@ -48,11 +120,9 @@ class CompactBar(QWidget):
         self._dot.setStyleSheet(theme.status_dot_style("ready"))
         self._dot.setFixedWidth(12)
 
-        self._lbl = QLabel("Ready")
+        self._lbl = _DragScrollLabel()
         self._lbl.setFont(theme.make_font(11))
-        self._lbl.setStyleSheet(
-            f"color: {theme.SECONDARY}; background: transparent;"
-        )
+        self._lbl.set_text("Ready")
 
         # Action buttons
         self._rec_btn = self._action_btn(
@@ -217,8 +287,7 @@ class CompactBar(QWidget):
     # ── Public slots ─────────────────────────────────────────────── #
 
     def set_status(self, text: str) -> None:
-        short = text if len(text) <= 17 else text[:16] + "…"
-        self._lbl.setText(short)
+        self._lbl.set_text(text)
         self._dot.setStyleSheet(theme.status_dot_style(text))
 
     def set_recording(self, recording: bool) -> None:

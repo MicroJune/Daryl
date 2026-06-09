@@ -19,10 +19,16 @@ class VadSegmenter:
 
     Call ``load()`` once, then feed raw 16 kHz float32 chunks via ``process()``.
     ``on_utterance`` is called with each complete utterance (speech + padding).
+    ``on_speech_start`` is called as soon as VAD detects the beginning of speech.
     """
 
-    def __init__(self, on_utterance: Callable[[np.ndarray], None]) -> None:
+    def __init__(
+        self,
+        on_utterance: Callable[[np.ndarray], None],
+        on_speech_start: Callable[[], None] | None = None,
+    ) -> None:
         self._on_utterance = on_utterance
+        self._on_speech_start = on_speech_start
         self._vad_iter = None
         self._torch = None
         self._pending = np.array([], dtype=np.float32)
@@ -72,6 +78,8 @@ class VadSegmenter:
                 self._in_speech = True
                 self._speech = []
                 self._speech_len = 0
+                if self._on_speech_start is not None:
+                    self._on_speech_start()
             if "end" in event and self._speech:
                 LOGGER.debug("VAD speech end")
                 self._flush()
