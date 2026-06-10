@@ -3,41 +3,57 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QPoint, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPainterPath
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
+from PyQt6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QWidget,
+)
 
 from typeless.ui import icons, theme
 
 
 class _DragScrollLabel(QWidget):
-    """Status text label that scrolls horizontally when dragged with the mouse.
+    """Status text label that can scroll horizontally with the mouse wheel.
 
-    When the full text fits, mouse events are ignored so the parent pill
-    window can still be dragged. When text overflows, left-button drag
-    scrolls the visible portion instead.
+    Left-button events are ignored so the parent pill window can still be
+    dragged from the text area.
     """
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._text = ""
         self._offset = 0.0
-        self._drag_x: float | None = None
-        self._drag_offset = 0.0
+        self.setCursor(Qt.CursorShape.SizeAllCursor)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
 
     def set_text(self, text: str) -> None:
         self._text = text
         self._offset = 0.0
-        self.setCursor(
-            Qt.CursorShape.SizeHorCursor
-            if self._max_offset() > 0
-            else Qt.CursorShape.ArrowCursor
-        )
+        self.setToolTip(text)
+        self.updateGeometry()
+        self._sync_cursor()
         self.update()
 
     def sizeHint(self) -> QSize:
-        return QSize(40, self.fontMetrics().height() + 4)
+        return QSize(120, self.fontMetrics().height() + 4)
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(60, self.fontMetrics().height() + 4)
+
+    def _sync_cursor(self) -> None:
+        self.setCursor(Qt.CursorShape.SizeAllCursor)
 
     def _text_width(self) -> float:
         return float(self.fontMetrics().horizontalAdvance(self._text))
+
+    def text_width(self) -> int:
+        return int(self._text_width())
 
     def _max_offset(self) -> float:
         return max(0.0, self._text_width() - self.width() + 2)
@@ -54,29 +70,30 @@ class _DragScrollLabel(QWidget):
         )
 
     def mousePressEvent(self, e) -> None:
-        if e.button() == Qt.MouseButton.LeftButton and self._max_offset() > 0:
-            self._drag_x = e.position().x()
-            self._drag_offset = self._offset
-            e.accept()
-        else:
-            e.ignore()
+        e.ignore()
 
     def mouseMoveEvent(self, e) -> None:
-        if self._drag_x is not None:
-            delta = e.position().x() - self._drag_x
-            self._offset = max(0.0, min(self._max_offset(), self._drag_offset - delta))
-            self.update()
-            e.accept()
+        e.ignore()
 
     def mouseReleaseEvent(self, e) -> None:
-        if self._drag_x is not None:
-            self._drag_x = None
+        e.ignore()
+
+    def wheelEvent(self, e) -> None:
+        max_offset = self._max_offset()
+        if max_offset <= 0:
+            e.ignore()
+            return
+        delta = e.angleDelta().x() or e.angleDelta().y()
+        if delta:
+            self._offset = max(0.0, min(max_offset, self._offset - delta / 2))
+            self.update()
             e.accept()
         else:
             e.ignore()
 
     def resizeEvent(self, e) -> None:
         self._offset = min(self._offset, max(0.0, self._max_offset()))
+        self._sync_cursor()
         super().resizeEvent(e)
 
 
@@ -92,7 +109,9 @@ class CompactBar(QWidget):
     close_clicked = pyqtSignal()
     meeting_clicked = pyqtSignal()
 
-    _W, _H, _R = 282, 46, 23  # width, height, corner radius
+    _W, _H, _R = 282, 46, 23  # default width, height, corner radius
+    _MAX_W = 560
+    _NON_TEXT_W = 171  # margins, dot, buttons, and fixed inter-item spacing
 
     def __init__(self) -> None:
         super().__init__(
@@ -102,7 +121,8 @@ class CompactBar(QWidget):
             | Qt.WindowType.Tool,
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setFixedSize(self._W, self._H)
+        self.setFixedHeight(self._H)
+        self.resize(self._W, self._H)
         self._drag_anchor = QPoint()
         self._drag_origin = QPoint()
         self._build()
@@ -119,10 +139,13 @@ class CompactBar(QWidget):
         self._dot.setFont(theme.make_font(8))
         self._dot.setStyleSheet(theme.status_dot_style("ready"))
         self._dot.setFixedWidth(12)
+        self._dot.setCursor(Qt.CursorShape.SizeAllCursor)
+        self._dot.installEventFilter(self)
 
         self._lbl = _DragScrollLabel()
         self._lbl.setFont(theme.make_font(11))
         self._lbl.set_text("Ready")
+        self._lbl.installEventFilter(self)
 
         # Action buttons
         self._rec_btn = self._action_btn(
@@ -169,8 +192,7 @@ class CompactBar(QWidget):
 
         row.addWidget(self._dot)
         row.addSpacing(5)
-        row.addWidget(self._lbl)
-        row.addStretch()
+        row.addWidget(self._lbl, 1)
         row.addWidget(self._rec_btn)
         row.addSpacing(6)
         row.addWidget(self._mtg_btn)
@@ -242,6 +264,18 @@ class CompactBar(QWidget):
 
     def eventFilter(self, obj: object, event: object) -> bool:
         from PyQt6.QtCore import QEvent
+        if obj in (getattr(self, "_dot", None), getattr(self, "_lbl", None)):
+            if event.type() == QEvent.Type.MouseButtonPress:  # type: ignore[union-attr]
+                if event.button() == Qt.MouseButton.LeftButton:  # type: ignore[union-attr]
+                    self._start_drag(event)  # type: ignore[arg-type]
+                    return True
+            elif event.type() == QEvent.Type.MouseMove:  # type: ignore[union-attr]
+                if event.buttons() & Qt.MouseButton.LeftButton:  # type: ignore[union-attr]
+                    self._update_drag(event)  # type: ignore[arg-type]
+                    return True
+            elif event.type() == QEvent.Type.MouseButtonRelease:  # type: ignore[union-attr]
+                if event.button() == Qt.MouseButton.LeftButton:  # type: ignore[union-attr]
+                    return True
         if isinstance(obj, QPushButton):
             normal = obj.property("_normal_icon")
             hover = obj.property("_hover_icon")
@@ -256,13 +290,19 @@ class CompactBar(QWidget):
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            self._drag_anchor = event.globalPosition().toPoint()
-            self._drag_origin = self.pos()
+            self._start_drag(event)
 
     def mouseMoveEvent(self, event) -> None:
         if event.buttons() & Qt.MouseButton.LeftButton:
-            delta = event.globalPosition().toPoint() - self._drag_anchor
-            self.move(self._drag_origin + delta)
+            self._update_drag(event)
+
+    def _start_drag(self, event) -> None:
+        self._drag_anchor = event.globalPosition().toPoint()
+        self._drag_origin = self.pos()
+
+    def _update_drag(self, event) -> None:
+        delta = event.globalPosition().toPoint() - self._drag_anchor
+        self.move(self._drag_origin + delta)
 
     # ── Paint pill background ─────────────────────────────────────── #
 
@@ -271,7 +311,7 @@ class CompactBar(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         path = QPainterPath()
-        path.addRoundedRect(0, 0, self._W, self._H, self._R, self._R)
+        path.addRoundedRect(0, 0, self.width(), self.height(), self._R, self._R)
 
         # Fill
         p.fillPath(path, QColor(theme.BG))
@@ -288,7 +328,27 @@ class CompactBar(QWidget):
 
     def set_status(self, text: str) -> None:
         self._lbl.set_text(text)
+        self._fit_to_status_text()
         self._dot.setStyleSheet(theme.status_dot_style(text))
+
+    def _fit_to_status_text(self) -> None:
+        screen = QApplication.screenAt(self.geometry().center())
+        if screen is None:
+            screen = QApplication.primaryScreen()
+        available = screen.availableGeometry() if screen else None
+        screen_limit = int(available.width() * 0.72) if available else self._MAX_W
+        max_width = max(self._W, min(self._MAX_W, screen_limit))
+        text_width = self._lbl.text_width()
+        new_width = max(self._W, min(max_width, self._NON_TEXT_W + text_width + 12))
+        if new_width == self.width():
+            return
+        self.resize(new_width, self._H)
+        if available is not None:
+            max_x = available.right() - self.width() + 1
+            max_y = available.bottom() - self.height() + 1
+            x = min(max(self.x(), available.left()), max_x)
+            y = min(max(self.y(), available.top()), max_y)
+            self.move(x, y)
 
     def set_recording(self, recording: bool) -> None:
         if recording:
