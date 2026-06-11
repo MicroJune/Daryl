@@ -161,8 +161,16 @@ class TypeLessApp(QMainWindow):
         return {h for h in hwnds if h}
 
     def _apply_no_activate(self) -> None:
-        for hwnd in self._own_hwnds():
-            set_no_activate(hwnd)
+        hwnd = self._hwnd()
+        if hwnd:
+            set_no_activate(hwnd, show_in_taskbar=True)
+        if self._compact_bar.isVisible():
+            try:
+                compact_hwnd = int(self._compact_bar.winId())
+            except Exception:
+                compact_hwnd = 0
+            if compact_hwnd:
+                set_no_activate(compact_hwnd)
 
     # ── Qt events ─────────────────────────────────────────────────── #
 
@@ -323,6 +331,7 @@ class TypeLessApp(QMainWindow):
         if checked == self._meeting_active:
             return
         self._meeting_active = checked
+        self._main_view.set_meeting_checked(checked)
         self._compact_bar.set_meeting(checked)
         if checked:
             self._start_meeting_mode()

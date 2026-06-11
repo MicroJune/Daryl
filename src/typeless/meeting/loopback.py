@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from collections.abc import Callable
 
 import numpy as np
@@ -18,14 +20,26 @@ class LoopbackCapture:
     """Captures the default system speaker output via WASAPI loopback."""
 
     _FRAMES_PER_BUFFER = 4096
+    _DEVICE_CHECK_INTERVAL_S = 1.0
 
     def __init__(self, device_index: int | None = None) -> None:
-        self._device_index = device_index
+        self._requested_device_index = device_index
+        self._device_index: int | None = None
+        self._device_name = ""
         self._pa = None
         self._stream = None
         self._channels = 1
         self._native_rate = SAMPLE_RATE
         self._on_chunk: Callable[[np.ndarray], None] | None = None
+        self._on_device_changed: Callable[[str], None] | None = None
+        self._on_device_ready: Callable[[str], None] | None = None
+        self._lock = threading.RLock()
+        self._stop_event = threading.Event()
+        self._monitor_thread: threading.Thread | None = None
+        self._stream_generation = 0
+        self._last_level_log = 0.0
+        self._callback_error = False
+        self._saw_signal = False
 
     # ── Device helpers ────────────────────────────────────────────── #
 
@@ -39,24 +53,38 @@ class LoopbackCapture:
                 result.append({
                     "index": info["index"],
                     "name": info["name"],
-                    "channels": max(1, info["maxInputChannels"]),
+                    "channels": _device_channels(info),
                     "sample_rate": int(info["defaultSampleRate"]),
                 })
         finally:
             pa.terminate()
         return result
 
-    def _resolve_device(self) -> int:
+    def _resolve_device(self) -> dict:
         import pyaudiowpatch as pyaudio
         pa = pyaudio.PyAudio()
         try:
-            wasapi = pa.get_host_api_info_by_type(pyaudio.paWASAPI)
-            default_out = pa.get_device_info_by_index(wasapi["defaultOutputDevice"])
+            if self._requested_device_index is not None:
+                info = pa.get_device_info_by_index(self._requested_device_index)
+                if info.get("isLoopbackDevice"):
+                    return info
+                return pa.get_wasapi_loopback_analogue_by_dict(info)
+
+            try:
+                return pa.get_default_wasapi_loopback()
+            except (AttributeError, LookupError, OSError, ValueError) as exc:
+                LOGGER.warning("Default WASAPI loopback lookup failed: %s", exc)
+
+            default_out = pa.get_default_wasapi_device(d_out=True)
             for info in pa.get_loopback_device_info_generator():
                 if default_out["name"] in info["name"]:
-                    return info["index"]
+                    return info
             for info in pa.get_loopback_device_info_generator():
-                return info["index"]
+                LOGGER.warning(
+                    "Falling back to first WASAPI loopback device: %r",
+                    info["name"],
+                )
+                return info
         finally:
             pa.terminate()
         raise RuntimeError("No WASAPI loopback device found")
@@ -65,65 +93,212 @@ class LoopbackCapture:
 
     def start(self, on_chunk: Callable[[np.ndarray], None]) -> None:
         """Open the loopback stream; *on_chunk* receives float32 16 kHz mono chunks."""
-        import pyaudiowpatch as pyaudio
+        self.start_following(on_chunk=on_chunk)
 
-        if self._device_index is None:
-            self._device_index = self._resolve_device()
-
-        self._on_chunk = on_chunk
-        self._pa = pyaudio.PyAudio()
-        info = self._pa.get_device_info_by_index(self._device_index)
-        self._channels = max(1, info["maxInputChannels"])
-        self._native_rate = int(info["defaultSampleRate"])
-
-        self._stream = self._pa.open(
-            format=pyaudio.paFloat32,
-            channels=self._channels,
-            rate=self._native_rate,
-            input=True,
-            input_device_index=self._device_index,
-            frames_per_buffer=self._FRAMES_PER_BUFFER,
-            stream_callback=self._callback,
-        )
-        LOGGER.info(
-            "LoopbackCapture started: device=%r rate=%d ch=%d",
-            info["name"], self._native_rate, self._channels,
-        )
+    def start_following(
+        self,
+        on_chunk: Callable[[np.ndarray], None],
+        on_device_changed: Callable[[str], None] | None = None,
+        on_device_ready: Callable[[str], None] | None = None,
+    ) -> None:
+        """Open loopback capture and follow default output changes when enabled."""
+        self.stop()
+        with self._lock:
+            self._on_chunk = on_chunk
+            self._on_device_changed = on_device_changed
+            self._on_device_ready = on_device_ready
+            self._last_level_log = 0.0
+            self._callback_error = False
+            self._saw_signal = False
+            self._stop_event.clear()
+            self._open_stream(self._resolve_device())
+            if self._requested_device_index is None:
+                self._monitor_thread = threading.Thread(
+                    target=self._monitor_default_device,
+                    name="TypeLessLoopbackMonitor",
+                    daemon=True,
+                )
+                self._monitor_thread.start()
 
     def stop(self) -> None:
+        self._stop_event.set()
+        thread = self._monitor_thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=2.0)
+        self._monitor_thread = None
+        with self._lock:
+            pa, stream = self._detach_stream_locked()
+            self._on_chunk = None
+            self._on_device_changed = None
+            self._on_device_ready = None
+        _close_handles(pa, stream)
+
+    def _open_stream(self, info: dict) -> None:
+        import pyaudiowpatch as pyaudio
+
+        self._pa = pyaudio.PyAudio()
+        self._device_index = info["index"]
+        self._device_name = str(info["name"])
+        self._channels = _device_channels(info)
+        self._native_rate = int(info["defaultSampleRate"])
+        self._callback_error = False
+        self._stream_generation += 1
+        generation = self._stream_generation
         try:
-            if self._stream is not None:
+            self._stream = self._pa.open(
+                format=pyaudio.paFloat32,
+                channels=self._channels,
+                rate=self._native_rate,
+                input=True,
+                input_device_index=self._device_index,
+                frames_per_buffer=self._FRAMES_PER_BUFFER,
+                stream_callback=lambda data, frame_count, time_info, status: self._callback(
+                    data,
+                    frame_count,
+                    time_info,
+                    status,
+                    generation,
+                ),
+            )
+        except Exception:
+            pa, stream = self._detach_stream_locked()
+            _close_handles(pa, stream)
+            self._device_index = None
+            self._device_name = ""
+            raise
+        LOGGER.info(
+            "LoopbackCapture started: device=[%s] %r rate=%d ch=%d input_ch=%s output_ch=%s",
+            self._device_index,
+            self._device_name,
+            self._native_rate,
+            self._channels,
+            info.get("maxInputChannels"),
+            info.get("maxOutputChannels"),
+        )
+
+    def _detach_stream_locked(self):
+        self._stream_generation += 1
+        pa = self._pa
+        stream = self._stream
+        self._pa = None
+        self._stream = None
+        return pa, stream
+
+    def _monitor_default_device(self) -> None:
+        last_error_log = 0.0
+        while not self._stop_event.wait(self._DEVICE_CHECK_INTERVAL_S):
+            try:
+                info = self._resolve_device()
+            except Exception as exc:
+                now = time.monotonic()
+                if now - last_error_log >= 5.0:
+                    last_error_log = now
+                    LOGGER.warning("Waiting for WASAPI loopback device: %s", exc)
+                continue
+            with self._lock:
+                if self._stop_event.is_set():
+                    return
+                reason = self._reconnect_reason(info)
+                if reason is None:
+                    continue
+                old_index = self._device_index
+                old_name = self._device_name
+                callback = self._on_device_changed
+                LOGGER.info(
+                    "Reconnecting loopback (%s): old=[%s] %r -> new=[%s] %r",
+                    reason,
+                    old_index,
+                    old_name,
+                    info["index"],
+                    info["name"],
+                )
+                pa, stream = self._detach_stream_locked()
+                self._last_level_log = 0.0
+                self._callback_error = False
+                self._saw_signal = False
+
+            if callback is not None:
+                callback(str(info["name"]))
+            _close_handles(pa, stream)
+
+            ready_callback = None
+            with self._lock:
+                if self._stop_event.is_set():
+                    return
                 try:
-                    self._stream.stop_stream()
-                    self._stream.close()
+                    self._open_stream(info)
+                    ready_callback = self._on_device_ready
                 except Exception:
-                    pass
-                self._stream = None
-        finally:
-            if self._pa is not None:
-                try:
-                    self._pa.terminate()
-                except Exception:
-                    pass
-                self._pa = None
+                    LOGGER.exception("Failed to reconnect WASAPI loopback")
+            if ready_callback is not None and not self._stop_event.is_set():
+                ready_callback(str(info["name"]))
 
     # ── PyAudio callback ──────────────────────────────────────────── #
 
-    def _callback(self, data, frame_count, time_info, status):
+    def _callback(self, data, frame_count, time_info, status, generation: int):
         import pyaudiowpatch as pyaudio
         # Exceptions must not propagate out of a PyAudio callback — the C layer
         # would swallow them and silently stop the stream.
         try:
+            with self._lock:
+                if generation != self._stream_generation:
+                    return None, pyaudio.paContinue
+                channels = self._channels
+                native_rate = self._native_rate
+                on_chunk = self._on_chunk
             audio = np.frombuffer(data, dtype=np.float32).copy()
-            if self._channels > 1:
-                audio = audio.reshape(-1, self._channels).mean(axis=1)
-            if self._native_rate != SAMPLE_RATE:
-                audio = _resample(audio, self._native_rate, SAMPLE_RATE)
-            if self._on_chunk is not None:
-                self._on_chunk(audio)
+            if channels > 1:
+                audio = audio.reshape(-1, channels).mean(axis=1)
+            if native_rate != SAMPLE_RATE:
+                audio = _resample(audio, native_rate, SAMPLE_RATE)
+            self._log_audio_level(audio, status)
+            if on_chunk is not None:
+                on_chunk(audio)
         except Exception:
+            with self._lock:
+                self._callback_error = True
             LOGGER.exception("Error in loopback callback")
         return None, pyaudio.paContinue
+
+    def _reconnect_reason(self, info: dict) -> str | None:
+        if info["index"] != self._device_index:
+            return "default output changed"
+        return self._stale_stream_reason()
+
+    def _stale_stream_reason(self) -> str | None:
+        if self._callback_error:
+            return "callback error"
+        if self._stream is None:
+            return "stream closed"
+        try:
+            if not self._stream.is_active():
+                return "stream inactive"
+        except Exception as exc:
+            return f"stream state unknown: {exc}"
+        return None
+
+    def _log_audio_level(self, audio: np.ndarray, status: int) -> None:
+        if status:
+            LOGGER.warning("Loopback callback status=%s", status)
+        now = time.monotonic()
+        if now - self._last_level_log < 3.0:
+            return
+        self._last_level_log = now
+        if audio.size == 0:
+            LOGGER.warning("LoopbackCapture received an empty audio chunk")
+            return
+        rms = float(np.sqrt(np.mean(audio ** 2)))
+        peak = float(np.max(np.abs(audio)))
+        if rms >= 0.001:
+            self._saw_signal = True
+            LOGGER.debug("LoopbackCapture audio level: rms=%.5f peak=%.5f", rms, peak)
+        elif not self._saw_signal:
+            LOGGER.info(
+                "LoopbackCapture is receiving silence: device=[%s] rms=%.5f peak=%.5f",
+                self._device_index,
+                rms,
+                peak,
+            )
 
 
 def _resample(audio: np.ndarray, from_rate: int, to_rate: int) -> np.ndarray:
@@ -136,3 +311,25 @@ def _resample(audio: np.ndarray, from_rate: int, to_rate: int) -> np.ndarray:
         )
     indices, positions = _resample_cache[key]
     return np.interp(indices, positions, audio).astype(np.float32)
+
+
+def _device_channels(info: dict) -> int:
+    return max(
+        1,
+        int(info.get("maxInputChannels") or 0),
+        int(info.get("maxOutputChannels") or 0),
+    )
+
+
+def _close_handles(pa: object | None, stream: object | None) -> None:
+    if stream is not None:
+        try:
+            stream.stop_stream()
+            stream.close()
+        except Exception:
+            pass
+    if pa is not None:
+        try:
+            pa.terminate()
+        except Exception:
+            pass
