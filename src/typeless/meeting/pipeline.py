@@ -84,7 +84,11 @@ class MeetingPipeline(QObject):
             target=self._process_loop, daemon=True
         )
         self._process_thread.start()
-        self._capture.start(on_chunk=self._on_audio_chunk)
+        self._capture.start_following(
+            on_chunk=self._on_audio_chunk,
+            on_device_changed=self._on_capture_device_changed,
+            on_device_ready=self._on_capture_device_ready,
+        )
 
     def stop(self) -> None:
         self._running = False
@@ -102,6 +106,16 @@ class MeetingPipeline(QObject):
 
     def _on_audio_chunk(self, audio: np.ndarray) -> None:
         self._vad.process(audio)
+
+    def _on_capture_device_changed(self, device_name: str) -> None:
+        # Called from the loopback monitor thread while the stream is closed.
+        self._vad.reset()
+        LOGGER.info("Meeting loopback switched to %r", device_name)
+        self.status_changed.emit("Audio output changed, reconnecting...")
+
+    def _on_capture_device_ready(self, device_name: str) -> None:
+        LOGGER.info("Meeting loopback ready on %r", device_name)
+        self.status_changed.emit("Meeting translation active")
 
     def _on_speech_start(self) -> None:
         # Called from the PyAudio callback thread — emit signal to Qt main thread.
