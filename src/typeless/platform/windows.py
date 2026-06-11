@@ -31,12 +31,15 @@ if sys.platform == "win32":
     USER32.SetLayeredWindowAttributes.argtypes = (ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ubyte, ctypes.c_ulong)
     USER32.SetLayeredWindowAttributes.restype = ctypes.c_bool
     KERNEL32.GetCurrentThreadId.restype = ctypes.c_ulong
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID.argtypes = (ctypes.c_wchar_p,)
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID.restype = ctypes.c_long
 else:
     USER32 = None
     KERNEL32 = None
 
 GWL_EXSTYLE = -20
 WS_EX_NOACTIVATE = 0x08000000
+WS_EX_APPWINDOW = 0x00040000
 WS_EX_LAYERED = 0x00080000
 LWA_ALPHA = 0x00000002
 KEYEVENTF_UNICODE = 0x0004
@@ -131,6 +134,15 @@ class TextInjectionTarget:
 def ensure_windows() -> None:
     if sys.platform != "win32":
         sys.exit("[ERROR] TypeLess only runs on Windows.")
+
+
+def set_app_user_model_id(app_id: str = "Daryl.TypeLess") -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+    except Exception:
+        pass
 
 
 def capture_text_target() -> TextInjectionTarget:
@@ -259,10 +271,13 @@ def _as_hwnd(hwnd: int) -> ctypes.c_void_p:
     return ctypes.c_void_p(hwnd)
 
 
-def set_no_activate(hwnd: int) -> None:
+def set_no_activate(hwnd: int, *, show_in_taskbar: bool = False) -> None:
     hwnd_pointer = _as_hwnd(hwnd)
     style = USER32.GetWindowLongW(hwnd_pointer, GWL_EXSTYLE)
-    USER32.SetWindowLongW(hwnd_pointer, GWL_EXSTYLE, style | WS_EX_NOACTIVATE)
+    style |= WS_EX_NOACTIVATE
+    if show_in_taskbar:
+        style |= WS_EX_APPWINDOW
+    USER32.SetWindowLongW(hwnd_pointer, GWL_EXSTYLE, style)
 
 
 def clear_no_activate(hwnd: int) -> None:

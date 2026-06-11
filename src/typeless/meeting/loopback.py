@@ -37,12 +37,9 @@ class LoopbackCapture:
         self._stop_event = threading.Event()
         self._monitor_thread: threading.Thread | None = None
         self._stream_generation = 0
-        self._retired_handles: list[tuple[object | None, object | None, str]] = []
         self._last_level_log = 0.0
-        self._last_callback_at = 0.0
         self._callback_error = False
         self._saw_signal = False
-        self._last_stale_log = 0.0
 
     # ── Device helpers ────────────────────────────────────────────── #
 
@@ -111,7 +108,6 @@ class LoopbackCapture:
             self._on_device_changed = on_device_changed
             self._on_device_ready = on_device_ready
             self._last_level_log = 0.0
-            self._last_callback_at = 0.0
             self._callback_error = False
             self._saw_signal = False
             self._stop_event.clear()
@@ -131,10 +127,11 @@ class LoopbackCapture:
             thread.join(timeout=2.0)
         self._monitor_thread = None
         with self._lock:
-            self._close_stream()
+            pa, stream = self._detach_stream_locked()
             self._on_chunk = None
             self._on_device_changed = None
             self._on_device_ready = None
+        _close_handles(pa, stream)
 
     def _open_stream(self, info: dict) -> None:
         import pyaudiowpatch as pyaudio
@@ -144,7 +141,6 @@ class LoopbackCapture:
         self._device_name = str(info["name"])
         self._channels = _device_channels(info)
         self._native_rate = int(info["defaultSampleRate"])
-        self._last_callback_at = time.monotonic()
         self._callback_error = False
         self._stream_generation += 1
         generation = self._stream_generation
@@ -165,7 +161,8 @@ class LoopbackCapture:
                 ),
             )
         except Exception:
-            self._close_stream()
+            pa, stream = self._detach_stream_locked()
+            _close_handles(pa, stream)
             self._device_index = None
             self._device_name = ""
             raise
@@ -179,28 +176,13 @@ class LoopbackCapture:
             info.get("maxOutputChannels"),
         )
 
-    def _close_stream(self) -> None:
+    def _detach_stream_locked(self):
         self._stream_generation += 1
-        if self._stream is not None:
-            try:
-                self._stream.stop_stream()
-                self._stream.close()
-            except Exception:
-                pass
-            self._stream = None
-        if self._pa is not None:
-            try:
-                self._pa.terminate()
-            except Exception:
-                pass
-            self._pa = None
-
-    def _retire_stream_without_closing(self) -> None:
-        self._stream_generation += 1
-        if self._pa is not None or self._stream is not None:
-            self._retired_handles.append((self._pa, self._stream, self._device_name))
+        pa = self._pa
+        stream = self._stream
         self._pa = None
         self._stream = None
+        return pa, stream
 
     def _monitor_default_device(self) -> None:
         last_error_log = 0.0
@@ -230,14 +212,14 @@ class LoopbackCapture:
                     info["index"],
                     info["name"],
                 )
-                self._retire_stream_without_closing()
+                pa, stream = self._detach_stream_locked()
                 self._last_level_log = 0.0
-                self._last_callback_at = 0.0
                 self._callback_error = False
                 self._saw_signal = False
 
             if callback is not None:
                 callback(str(info["name"]))
+            _close_handles(pa, stream)
 
             ready_callback = None
             with self._lock:
@@ -264,7 +246,6 @@ class LoopbackCapture:
                 channels = self._channels
                 native_rate = self._native_rate
                 on_chunk = self._on_chunk
-                self._last_callback_at = time.monotonic()
             audio = np.frombuffer(data, dtype=np.float32).copy()
             if channels > 1:
                 audio = audio.reshape(-1, channels).mean(axis=1)
@@ -282,31 +263,19 @@ class LoopbackCapture:
     def _reconnect_reason(self, info: dict) -> str | None:
         if info["index"] != self._device_index:
             return "default output changed"
-        self._log_stale_stream_state()
-        return None
+        return self._stale_stream_reason()
 
-    def _log_stale_stream_state(self) -> None:
-        reason = None
+    def _stale_stream_reason(self) -> str | None:
         if self._callback_error:
-            reason = "callback error"
-        elif self._stream is None:
-            reason = "stream closed"
-        else:
-            try:
-                if not self._stream.is_active():
-                    reason = "stream inactive"
-            except Exception as exc:
-                reason = f"stream state unknown: {exc}"
-        if reason is None:
-            return
-        now = time.monotonic()
-        if now - self._last_stale_log < 5.0:
-            return
-        self._last_stale_log = now
-        LOGGER.warning(
-            "Current loopback is stale (%s), waiting for Windows default output to change",
-            reason,
-        )
+            return "callback error"
+        if self._stream is None:
+            return "stream closed"
+        try:
+            if not self._stream.is_active():
+                return "stream inactive"
+        except Exception as exc:
+            return f"stream state unknown: {exc}"
+        return None
 
     def _log_audio_level(self, audio: np.ndarray, status: int) -> None:
         if status:
@@ -350,3 +319,17 @@ def _device_channels(info: dict) -> int:
         int(info.get("maxInputChannels") or 0),
         int(info.get("maxOutputChannels") or 0),
     )
+
+
+def _close_handles(pa: object | None, stream: object | None) -> None:
+    if stream is not None:
+        try:
+            stream.stop_stream()
+            stream.close()
+        except Exception:
+            pass
+    if pa is not None:
+        try:
+            pa.terminate()
+        except Exception:
+            pass

@@ -43,7 +43,7 @@ class MainView(QWidget):
         root.setContentsMargins(20, 12, 20, 14)
         root.setSpacing(0)
 
-        root.addLayout(self._build_status_row())
+        root.addLayout(self._build_status_row(meeting=meeting))
         root.addSpacing(10)
         root.addWidget(self._build_textbox(), alignment=Qt.AlignmentFlag.AlignHCenter)
         root.addSpacing(14)
@@ -53,7 +53,7 @@ class MainView(QWidget):
 
     # ── Sub-builders ─────────────────────────────────────────────── #
 
-    def _build_status_row(self) -> QVBoxLayout:
+    def _build_status_row(self, *, meeting: bool) -> QVBoxLayout:
         col = QVBoxLayout()
         col.setSpacing(6)
 
@@ -77,6 +77,16 @@ class MainView(QWidget):
         btn_row = QHBoxLayout()
         btn_row.setSpacing(4)
         btn_row.addStretch()
+
+        self._meeting_btn = self._icon_btn(
+            "headphones", None,
+            tooltip="Meeting Translation", icon_size=14, btn_size=26,
+        )
+        self._meeting_btn.setCheckable(True)
+        self._meeting_btn.setChecked(meeting)
+        self._meeting_btn.toggled.connect(self.meeting_toggled)
+        self._apply_meeting_toolbar_style(active=meeting)
+        btn_row.addWidget(self._meeting_btn)
         btn_row.addWidget(self._icon_btn(
             "settings", self.settings_clicked,
             tooltip="Settings", icon_size=13, btn_size=26,
@@ -138,7 +148,7 @@ class MainView(QWidget):
     def _icon_btn(
         self,
         icon_name: str,
-        signal: pyqtSignal,  # type: ignore[type-arg]
+        signal: pyqtSignal | None,  # type: ignore[type-arg]
         *,
         tooltip: str = "",
         icon_size: int = 13,
@@ -150,7 +160,8 @@ class MainView(QWidget):
         btn.setFixedSize(btn_size, btn_size)
         btn.setToolTip(tooltip)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn.clicked.connect(signal)
+        if signal is not None:
+            btn.clicked.connect(signal)
         radius = btn_size // 2
         btn.setStyleSheet(
             f"QPushButton {{ background: transparent;"
@@ -159,6 +170,18 @@ class MainView(QWidget):
             f" border-color: {theme.SURFACE}; }}"
         )
         return btn
+
+    def _apply_meeting_toolbar_style(self, *, active: bool) -> None:
+        bg = theme.BLUE if active else "transparent"
+        hover = theme.BLUE_HOVER if active else theme.SURFACE
+        icon_color = theme.TEXT if active else theme.SECONDARY
+        border = bg if active else theme.BORDER
+        self._meeting_btn.setIcon(icons.get("headphones", icon_color, 14))
+        self._meeting_btn.setStyleSheet(
+            f"QPushButton {{ background: {bg};"
+            f" border: 1px solid {border}; border-radius: 13px; }}"
+            f"QPushButton:hover {{ background: {hover}; border-color: {hover}; }}"
+        )
 
     def _switch_row(
         self,
@@ -218,3 +241,7 @@ class MainView(QWidget):
         self._meeting_sw.blockSignals(True)
         self._meeting_sw.setChecked(checked)
         self._meeting_sw.blockSignals(False)
+        self._meeting_btn.blockSignals(True)
+        self._meeting_btn.setChecked(checked)
+        self._meeting_btn.blockSignals(False)
+        self._apply_meeting_toolbar_style(active=checked)
