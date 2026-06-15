@@ -53,9 +53,10 @@ class MainView(QWidget):
 
     # ── Sub-builders ─────────────────────────────────────────────── #
 
-    def _build_status_row(self, *, meeting: bool) -> QVBoxLayout:
-        col = QVBoxLayout()
-        col.setSpacing(6)
+    def _build_status_row(self, *, meeting: bool) -> QHBoxLayout:
+        """Single header row: status on the left, tool icons on the right."""
+        row = QHBoxLayout()
+        row.setSpacing(4)
 
         self._dot = QLabel("●")
         self._dot.setFont(theme.make_font(9))
@@ -67,16 +68,11 @@ class MainView(QWidget):
         self._status_lbl.setStyleSheet(
             f"color: {theme.SECONDARY}; background: transparent;"
         )
+        self._status_full_text = "Ready to record"
 
-        status_row = QHBoxLayout()
-        status_row.setSpacing(0)
-        status_row.addWidget(self._dot)
-        status_row.addSpacing(5)
-        status_row.addWidget(self._status_lbl)
-
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(4)
-        btn_row.addStretch()
+        row.addWidget(self._dot)
+        row.addSpacing(1)
+        row.addWidget(self._status_lbl, 1)
 
         self._meeting_btn = self._icon_btn(
             "headphones", None,
@@ -86,19 +82,16 @@ class MainView(QWidget):
         self._meeting_btn.setChecked(meeting)
         self._meeting_btn.toggled.connect(self.meeting_toggled)
         self._apply_meeting_toolbar_style(active=meeting)
-        btn_row.addWidget(self._meeting_btn)
-        btn_row.addWidget(self._icon_btn(
+        row.addWidget(self._meeting_btn)
+        row.addWidget(self._icon_btn(
             "settings", self.settings_clicked,
             tooltip="Settings", icon_size=13, btn_size=26,
         ))
-        btn_row.addWidget(self._icon_btn(
+        row.addWidget(self._icon_btn(
             "compact", self.compact_clicked,
             tooltip="Compact mode", icon_size=13, btn_size=26,
         ))
-
-        col.addLayout(status_row)
-        col.addLayout(btn_row)
-        return col
+        return row
 
     def _build_textbox(self) -> QTextEdit:
         box = QTextEdit()
@@ -123,25 +116,35 @@ class MainView(QWidget):
         card = QFrame()
         card.setStyleSheet(theme.CARD_STYLE)
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(14, 10, 14, 10)
-        layout.setSpacing(4)
+        layout.setContentsMargins(14, 4, 14, 4)
+        layout.setSpacing(0)
 
         self._polish_sw = self._switch_row(
             layout, "Polish text", polish,
             "AI cleanup: removes filler words and fixes punctuation (requires API key)",
             self.polish_toggled,
         )
+        self._add_separator(layout)
         self._translate_sw = self._switch_row(
             layout, "Translate to English", translate,
             "Translates speech to English via Qwen API (requires API key)",
             self.translate_toggled,
         )
+        self._add_separator(layout)
         self._meeting_sw = self._switch_row(
             layout, "Meeting Translation", meeting,
             "Capture speaker audio and translate in real time (local model, no API key)",
             self.meeting_toggled,
         )
         return card
+
+    @staticmethod
+    def _add_separator(layout: QVBoxLayout) -> None:
+        """iOS-settings-style hairline between option rows."""
+        line = QFrame()
+        line.setFixedHeight(1)
+        line.setStyleSheet(f"background: {theme.BORDER}; border: none;")
+        layout.addWidget(line)
 
     # ── Helpers ───────────────────────────────────────────────────── #
 
@@ -165,9 +168,8 @@ class MainView(QWidget):
         radius = btn_size // 2
         btn.setStyleSheet(
             f"QPushButton {{ background: transparent;"
-            f" border: 1px solid {theme.BORDER}; border-radius: {radius}px; }}"
-            f"QPushButton:hover {{ background: {theme.SURFACE};"
-            f" border-color: {theme.SURFACE}; }}"
+            f" border: none; border-radius: {radius}px; }}"
+            f"QPushButton:hover {{ background: {theme.SURFACE}; }}"
         )
         return btn
 
@@ -175,12 +177,11 @@ class MainView(QWidget):
         bg = theme.BLUE if active else "transparent"
         hover = theme.BLUE_HOVER if active else theme.SURFACE
         icon_color = theme.TEXT if active else theme.SECONDARY
-        border = bg if active else theme.BORDER
         self._meeting_btn.setIcon(icons.get("headphones", icon_color, 14))
         self._meeting_btn.setStyleSheet(
             f"QPushButton {{ background: {bg};"
-            f" border: 1px solid {border}; border-radius: 13px; }}"
-            f"QPushButton:hover {{ background: {hover}; border-color: {hover}; }}"
+            f" border: none; border-radius: 13px; }}"
+            f"QPushButton:hover {{ background: {hover}; }}"
         )
 
     def _switch_row(
@@ -192,9 +193,10 @@ class MainView(QWidget):
         signal: pyqtSignal,  # type: ignore[type-arg]
     ) -> ToggleSwitch:
         row = QHBoxLayout()
+        row.setContentsMargins(0, 9, 0, 9)
         lbl = QLabel(label)
-        lbl.setFont(theme.make_font(11))
-        lbl.setStyleSheet(f"color: {theme.SECONDARY}; background: transparent;")
+        lbl.setFont(theme.make_font(12))
+        lbl.setStyleSheet(f"color: {theme.TEXT}; background: transparent;")
         lbl.setToolTip(tooltip)
 
         sw = ToggleSwitch(checked=checked)
@@ -224,8 +226,25 @@ class MainView(QWidget):
     # ── Public slots (called by controller) ───────────────────────── #
 
     def set_status(self, text: str) -> None:
-        self._status_lbl.setText(text)
+        self._status_full_text = text
+        self._apply_status_text()
         self._dot.setStyleSheet(theme.status_dot_style(text))
+
+    def _apply_status_text(self) -> None:
+        """Elide long status messages; the full text stays in the tooltip."""
+        metrics = self._status_lbl.fontMetrics()
+        width = max(self._status_lbl.width(), 80)
+        elided = metrics.elidedText(
+            self._status_full_text, Qt.TextElideMode.ElideRight, width
+        )
+        self._status_lbl.setText(elided)
+        self._status_lbl.setToolTip(
+            self._status_full_text if elided != self._status_full_text else ""
+        )
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._apply_status_text()
 
     def set_text(self, text: str) -> None:
         self._textbox.setPlainText(text)

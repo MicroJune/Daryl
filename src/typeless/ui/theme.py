@@ -44,13 +44,13 @@ GHOST_BTN = _btn("transparent", SECONDARY, SURFACE, border=f"1px solid {BORDER}"
 ICON_BTN = _btn("transparent", SECONDARY, SURFACE, radius=11, border=f"1px solid {BORDER}")
 
 CARD_STYLE = (
-    f"QFrame {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 12px; }}"
+    f"QFrame {{ background: {SURFACE}; border: none; border-radius: 12px; }}"
     f" QLabel {{ background: transparent; border: none; }}"
 )
 
 TEXTBOX_STYLE = (
-    f"QTextEdit {{ background: {SURFACE}; border: 1px solid {BORDER};"
-    f" border-radius: 10px; color: {TEXT}; padding: 4px; }}"
+    f"QTextEdit {{ background: {SURFACE}; border: none;"
+    f" border-radius: 12px; color: {TEXT}; padding: 8px; }}"
 )
 
 ENTRY_STYLE = (

@@ -52,7 +52,7 @@ from typeless.ui.views.subtitle_bar import SubtitleBar
 
 LOGGER = logging.getLogger(__name__)
 
-_WIN_W, _WIN_H = 300, 320
+_WIN_W, _WIN_H = 300, 340
 
 
 class TypeLessApp(QMainWindow):
@@ -293,6 +293,9 @@ class TypeLessApp(QMainWindow):
     def _on_engine_loaded(self) -> None:
         self._engine_loading = False
         self._recorder.log_devices()
+        if self._meeting_active or self._meeting_loading:
+            # Meeting mode owns the record-enabled state and status line.
+            return
         self._set_record_enabled(True)
         if self._start_on_ready:
             self._start_on_ready = False
@@ -355,6 +358,9 @@ class TypeLessApp(QMainWindow):
             self._meeting_pipeline.subtitle_ready.connect(
                 self._subtitle_bar.show_subtitle
             )
+            self._meeting_pipeline.subtitle_partial.connect(
+                self._subtitle_bar.show_partial
+            )
             self._meeting_pipeline.speech_started.connect(
                 self._subtitle_bar.show_listening
             )
@@ -406,6 +412,7 @@ class TypeLessApp(QMainWindow):
     # ── Hotkey capture ────────────────────────────────────────────── #
 
     def _on_hotkey_trigger(self) -> None:
+        LOGGER.info("Global hotkey triggered")
         self._signals.hotkey_triggered.emit()
 
     def _start_hotkey_capture(
@@ -464,9 +471,19 @@ class TypeLessApp(QMainWindow):
         return target
 
     def _toggle_recording(self) -> None:
+        if self._meeting_active or self._meeting_loading:
+            self._set_status("Recording disabled during meeting mode")
+            return  # dictation is disabled while meeting translation runs
+        LOGGER.info(
+            "Toggle recording requested: recording=%s processing=%s engine_ready=%s",
+            self._recorder.recording,
+            self._processing,
+            self._engine.ready,
+        )
         if self._recorder.recording:
             self._stop_recording()
         elif self._processing:
+            self._set_status("Still processing previous recording...")
             return  # ignore hotkey while transcription/pipeline is running
         elif self._engine.ready:
             self._start_recording()
@@ -488,6 +505,8 @@ class TypeLessApp(QMainWindow):
         self._recorder.stop()
         self._processing = True
         play_stop()
+        self._main_view.set_recording(False)
+        self._compact_bar.set_recording(False)
         self._set_record_enabled(False)
         self._set_status("Processing...")
 
