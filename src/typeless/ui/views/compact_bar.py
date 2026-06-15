@@ -25,6 +25,7 @@ class _DragScrollLabel(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._text = ""
+        self._color = theme.SECONDARY
         self._offset = 0.0
         self.setCursor(Qt.CursorShape.SizeAllCursor)
         self.setSizePolicy(
@@ -38,6 +39,10 @@ class _DragScrollLabel(QWidget):
         self.setToolTip(text)
         self.updateGeometry()
         self._sync_cursor()
+        self.update()
+
+    def set_color(self, color: str) -> None:
+        self._color = color
         self.update()
 
     def sizeHint(self) -> QSize:
@@ -61,7 +66,7 @@ class _DragScrollLabel(QWidget):
     def paintEvent(self, _) -> None:
         p = QPainter(self)
         p.setFont(self.font())
-        p.setPen(QColor(theme.SECONDARY))
+        p.setPen(QColor(self._color))
         p.setClipRect(self.rect())
         p.drawText(
             QRectF(-self._offset, 0, self._text_width() + 4, float(self.height())),
@@ -125,6 +130,8 @@ class CompactBar(QWidget):
         self.resize(self._W, self._H)
         self._drag_anchor = QPoint()
         self._drag_origin = QPoint()
+        self._recording = False
+        self._processing = False
         self._build()
 
     # ── Construction ──────────────────────────────────────────────── #
@@ -246,8 +253,8 @@ class CompactBar(QWidget):
         radius = btn_size // 2
         btn.setStyleSheet(
             f"QPushButton {{ background: transparent;"
-            f" border: 1px solid {theme.BORDER}; border-radius: {radius}px; }}"
-            f"QPushButton:hover {{ background: {hover_bg}; border-color: {hover_bg}; }}"
+            f" border: none; border-radius: {radius}px; }}"
+            f"QPushButton:hover {{ background: {hover_bg}; }}"
             f"QPushButton:disabled {{ opacity: 0.4; }}"
         )
         # Swap icon on hover if a different hover color is requested
@@ -313,13 +320,16 @@ class CompactBar(QWidget):
         path = QPainterPath()
         path.addRoundedRect(0, 0, self.width(), self.height(), self._R, self._R)
 
-        # Fill
+        accent = self._activity_color()
+
+        # Solid, opaque fill — same dark background in every state so the pill
+        # always matches the rest of the app instead of going translucent.
         p.fillPath(path, QColor(theme.BG))
 
-        # Subtle border (1px, slightly lighter than BG)
+        # Border carries the activity color; the status dot does the rest.
         pen = p.pen()
-        pen.setColor(QColor(theme.BORDER))
-        pen.setWidthF(1.0)
+        pen.setColor(QColor(accent or theme.BORDER))
+        pen.setWidthF(1.6 if accent else 1.0)
         p.setPen(pen)
         p.drawPath(path)
         p.end()
@@ -330,6 +340,35 @@ class CompactBar(QWidget):
         self._lbl.set_text(text)
         self._fit_to_status_text()
         self._dot.setStyleSheet(theme.status_dot_style(text))
+        self._processing = self._is_processing_status(text)
+        self._apply_activity_visuals()
+
+    def _is_processing_status(self, text: str) -> bool:
+        tl = text.lower()
+        return any(
+            kw in tl
+            for kw in (
+                "processing",
+                "polishing",
+                "translating",
+                "injecting",
+                "preparing",
+                "loading",
+                "disabled",
+                "still processing",
+            )
+        )
+
+    def _activity_color(self) -> str | None:
+        if self._recording:
+            return theme.RED
+        if self._processing:
+            return theme.AMBER
+        return None
+
+    def _apply_activity_visuals(self) -> None:
+        self._lbl.set_color(theme.TEXT if self._activity_color() else theme.SECONDARY)
+        self.update()
 
     def _fit_to_status_text(self) -> None:
         screen = QApplication.screenAt(self.geometry().center())
@@ -351,19 +390,26 @@ class CompactBar(QWidget):
             self.move(x, y)
 
     def set_recording(self, recording: bool) -> None:
+        self._recording = recording
+        if recording:
+            self._processing = False
         if recording:
             icon_name, bg, hover = "stop", theme.RED, theme.RED_HOVER
+            tooltip = "Stop recording"
         else:
             icon_name, bg, hover = "mic", theme.BLUE, theme.BLUE_HOVER
+            tooltip = "Start recording"
         icon_size = 16
         self._rec_btn.setIcon(icons.get(icon_name, theme.TEXT, icon_size))
         self._rec_btn.setIconSize(QSize(icon_size, icon_size))
+        self._rec_btn.setToolTip(tooltip)
         radius = self._rec_btn.width() // 2
         self._rec_btn.setStyleSheet(
             f"QPushButton {{ background: {bg}; border: none; border-radius: {radius}px; }}"
             f"QPushButton:hover {{ background: {hover}; }}"
             f"QPushButton:disabled {{ background: {theme.BORDER}; }}"
         )
+        self._apply_activity_visuals()
 
     def set_record_enabled(self, enabled: bool) -> None:
         self._rec_btn.setEnabled(enabled)
@@ -376,7 +422,6 @@ class CompactBar(QWidget):
         self._mtg_btn.setIcon(icons.get("headphones", icon_color, 14))
         self._mtg_btn.setStyleSheet(
             f"QPushButton {{ background: {bg};"
-            f" border: 1px solid {theme.BORDER if not active else bg};"
-            f" border-radius: {radius}px; }}"
-            f"QPushButton:hover {{ background: {hover}; border-color: {hover}; }}"
+            f" border: none; border-radius: {radius}px; }}"
+            f"QPushButton:hover {{ background: {hover}; }}"
         )
