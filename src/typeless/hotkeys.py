@@ -163,6 +163,7 @@ class HotkeyManager:
     def register(self, hotkey: str) -> None:
         self.unregister()
         self._current = hotkey
+        LOGGER.info("Registering hotkey %r", hotkey)
         if hotkey.startswith(MOUSE_PREFIX):
             self._register_mouse(hotkey[len(MOUSE_PREFIX):])
         elif hotkey:
@@ -184,6 +185,7 @@ class HotkeyManager:
                 LOGGER.error("RegisterHotKey failed: error %d", _kernel32.GetLastError())
                 ready.set()
                 return
+            LOGGER.info("Win32 hotkey registered: modifiers=0x%x vk=0x%x", modifiers, vk)
 
             ready.set()
 

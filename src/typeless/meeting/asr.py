@@ -23,26 +23,23 @@ class MeetingASR:
         self._model = WhisperModel(self._model_size, device=device, compute_type=compute)
         LOGGER.info("faster-whisper ready")
 
-    def transcribe(self, audio: np.ndarray) -> tuple[str, str]:
-        """Return (transcript, language_code). audio: float32 16 kHz mono."""
+    def transcribe(self, audio: np.ndarray, fast: bool = False) -> tuple[str, str]:
+        """Return (transcript, language_code). audio: float32 16 kHz mono.
+
+        ``fast=True`` uses greedy decoding for low-latency partial subtitles;
+        the default beam search is kept for final, full-quality results.
+        Silero VAD already trims utterances upstream, so Whisper's own
+        vad_filter pass is skipped.
+        """
         segments, info = self._model.transcribe(
             audio,
             task="transcribe",
-            vad_filter=True,
-            vad_parameters={"min_silence_duration_ms": 400},
+            beam_size=1 if fast else 5,
+            condition_on_previous_text=False,
+            without_timestamps=True,
         )
         text = " ".join(s.text.strip() for s in segments)
         return text.strip(), info.language
-
-    def translate_to_english(self, audio: np.ndarray) -> str:
-        """Transcribe and translate any language to English (Whisper built-in)."""
-        segments, _ = self._model.transcribe(
-            audio,
-            task="translate",
-            vad_filter=True,
-            vad_parameters={"min_silence_duration_ms": 400},
-        )
-        return " ".join(s.text.strip() for s in segments).strip()
 
 
 def _cuda_available() -> bool:

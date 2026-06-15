@@ -41,7 +41,7 @@ It also ships a **Meeting Mode**: capture your speaker output, detect speech wit
 - Captures system audio (loopback — whatever plays through your speakers)
 - **Silero VAD** detects sentence boundaries; no fixed-chunk splitting
 - **faster-whisper** transcribes each utterance
-- **Helsinki-NLP MarianMT** translates English → Chinese (or Chinese → English)
+- **NLLB-200** translates English → Chinese (or Chinese → English)
 - Subtitle overlay appears on screen; disappears automatically
 
 ### ⚡ Performance & Privacy
@@ -109,7 +109,7 @@ These three models are downloaded automatically when you first start Meeting Mod
 |---|---|---|
 | `Systran/faster-whisper-base` | Speech recognition (~145 MB) | HuggingFace (auto) |
 | `Silero VAD` | Voice activity detection (~2 MB) | HuggingFace (auto) |
-| `Helsinki-NLP/opus-mt-en-zh` | En → Zh translation (~300 MB) | HuggingFace (auto) |
+| `facebook/nllb-200-distilled-600M` | Bidirectional translation (~600 MB; converted to CTranslate2 int8 on first run) | HuggingFace (auto) |
 
 ---
 
@@ -183,8 +183,8 @@ Click **Change** in the UI to set a custom hotkey — keyboard combos (`Alt+\``,
 └────────┬───────┘           │  └────────┬───────────┘   │
          │                   │           │               │
          ▼                   │  ┌────────▼───────────┐   │
-┌────────────────┐           │  │  EnZhTranslator    │   │
-│ SenseVoice     │           │  │  (MarianMT)        │   │
+┌────────────────┐           │  │  NllbTranslator    │   │
+│ SenseVoice     │           │  │ (NLLB-200 / CT2)   │   │
 │ Engine         │           │  └────────┬───────────┘   │
 │ (FunASR)       │           └───────────┼───────────────┘
 └────────┬───────┘                       │
@@ -220,7 +220,7 @@ Click **Change** in the UI to set a custom hotkey — keyboard combos (`Alt+\``,
 | Dictation ASR | **FunASR** + **SenseVoiceSmall** | Multilingual, local, ~10 s load on CPU |
 | Meeting ASR | **faster-whisper** | CTranslate2-optimised Whisper; low-latency |
 | Voice Activity Detection | **Silero VAD** | 512-sample chunks at 16 kHz; 600 ms silence gap |
-| Translation | **Helsinki-NLP MarianMT** (`opus-mt-en-zh`) | Offline beam-search translation |
+| Translation | **NLLB-200 distilled 600M** on **CTranslate2** (int8) | Offline; bidirectional; greedy partials + beam-search finals |
 | Audio capture (mic) | **sounddevice** | 16 kHz float32 mono |
 | Audio capture (loopback) | **PyAudioWPatch** | WASAPI loopback — captures speaker output |
 | Global hotkeys | **Win32 RegisterHotKey** + **keyboard** + **mouse** | Combo keys and mouse side-buttons |
@@ -263,22 +263,24 @@ Speaker output (WASAPI loopback, 16 kHz float32)
     │
     ▼
 Silero VAD (512-sample chunks)
-    │  detects speech start/end boundaries
+    │  detects speech start/end boundaries;
+    │  also emits the in-progress buffer every ~1 s
     ▼
-Utterance queue (bounded, max 5 items to prevent backlog)
-    │
-    ▼
-faster-whisper transcription  ──┐
-    │                           │ language tag
-    │ (English text)            │ (zh → translate_to_english)
-    ▼                           │
-Helsinki MarianMT translation ◄─┘
-    │
-    ▼
-Qt signal → subtitle overlay (original + translated)
+Utterance queue (bounded, max 5; oldest dropped on overflow)
+    │                                 │
+    ▼                                 ▼ (only while queue is idle)
+faster-whisper FINAL pass         faster-whisper PARTIAL pass
+(beam search, full quality)       (greedy, low latency)
+    │                                 │
+    ▼                                 ▼
+NLLB-200 translation (CT2)        NLLB-200 greedy translation
+(en→zh or zh→en, beam search)         │
+    │                                 ▼
+    ▼                             subtitle_partial → live text
+subtitle_ready → final text       (replaced in place)
 ```
 
-The VAD segmentation step is critical: it emits complete utterances rather than fixed-length chunks, eliminating the mid-word splits that plagued earlier fixed-chunk designs.
+The VAD segmentation step is critical: it emits complete utterances rather than fixed-length chunks, eliminating the mid-word splits that plagued earlier fixed-chunk designs. While an utterance is still in progress, a greedy "partial" pass shows live subtitles within ~1–2 s of speech; the full-quality beam-search pass replaces them at the utterance boundary, so final accuracy is unchanged.
 
 ### 4. Non-Activating Overlay
 

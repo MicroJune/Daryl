@@ -20,7 +20,7 @@ class ToggleSwitch(QAbstractButton):
 
     toggled_state = pyqtSignal(bool)
 
-    _W, _H, _D = 36, 18, 14  # track width/height, thumb diameter
+    _W, _H, _D = 40, 22, 18  # track width/height, thumb diameter (iOS proportions)
 
     def __init__(self, parent=None, *, checked: bool = False) -> None:
         super().__init__(parent)
